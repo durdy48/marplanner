@@ -316,7 +316,13 @@ describe("daily-briefing render-defs — per-type render through the real bridge
           { kind: "note", label: "Rice" },
         ],
       };
-      expect(adaptBlockData("meals", data)).toEqual(data);
+      // The receipt font has no emoji glyphs, so the adapter drops them from the labels.
+      expect(adaptBlockData("meals", data)).toEqual({
+        lunch: [
+          { kind: "recipe", label: "Soup, bread" },
+          { kind: "note", label: "Rice" },
+        ],
+      });
       expect(
         collectText(
           mealsBlock.render({

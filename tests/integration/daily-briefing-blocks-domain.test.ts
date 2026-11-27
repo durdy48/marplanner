@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "../../src/server/db/client";
 import { adaptBlockData } from "../../src/server/modules/daily-briefing/render/adapter";
+import type { RemindersData } from "../../src/server/modules/daily-briefing/render/blocks/reminders";
 import { messageBlock } from "../../src/server/modules/daily-briefing/blocks/message";
 import { messageBlock as messageRenderDef } from "../../src/server/modules/daily-briefing/render/blocks/message";
 import { shotgunBlock } from "../../src/server/modules/daily-briefing/blocks/shotgun";
@@ -366,6 +367,39 @@ describe("daily-briefing domain blocks (FR-013)", () => {
           },
         ],
       });
+    });
+
+    it("the adapter drops emoji typed into a text reminder for the slip", () => {
+      const adapted = adaptBlockData("reminders", {
+        groups: [{ items: [{ value: "🎒 Mochila de natación" }, { value: "Flauta 🎶 y libro" }] }],
+      }) as RemindersData;
+      expect(adapted.groups[0].items).toEqual([
+        { value: "Mochila de natación" },
+        { value: "Flauta y libro" },
+      ]);
+    });
+
+    it("the adapter prints an emoji-only text reminder as Noto artwork when the app ships it", () => {
+      const adapted = adaptBlockData("reminders", {
+        groups: [{ items: [{ value: "🩰 👟" }, { value: "🦩" }] }],
+      }) as RemindersData;
+      const [shipped, unknown] = adapted.groups[0].items;
+      expect(shipped.value).toBe("🩰 👟");
+      expect(shipped.images).toHaveLength(2);
+      expect(shipped.images?.every((image) => image.src.startsWith("data:image/png"))).toBe(true);
+      expect(unknown).toEqual({ value: "🦩" });
+    });
+
+    it("the adapter drops emoji from meal labels and agenda lines for the slip", () => {
+      expect(
+        adaptBlockData("meals", {
+          lunch: [{ kind: "note", label: "🍝 Macarrones" }],
+          dinner: "Tortilla 🥚",
+        })
+      ).toEqual({ lunch: [{ kind: "note", label: "Macarrones" }], dinner: "Tortilla" });
+      expect(
+        adaptBlockData("today", { bullets: ["17:00 ⚽ Fútbol"], household: ["🎂 Cumple"] })
+      ).toEqual({ bullets: ["17:00 Fútbol"], household: ["Cumple"] });
     });
 
     it("the adapter rejects a chore without a completed flag", () => {

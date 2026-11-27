@@ -8,7 +8,7 @@ records what was observed, what is known about the cause, and the options seen s
 | --- | ------------------------------------------------------------------------- | ------- | ---------------------------------- |
 | 1   | [Weather and streak print twice by default](#1-weather-and-streak-twice)  | Bug/UX  | Open                               |
 | 2   | [English content on a Spanish household's slip](#2-english-content)       | Feature | Done                               |
-| 3   | [Emoji typed in a reminder prints as an empty box](#3-emoji-in-reminders) | Bug     | Open                               |
+| 3   | [Emoji typed in a reminder prints as an empty box](#3-emoji-in-reminders) | Bug     | Done                               |
 | 4   | [Print the briefing on an ordinary A4 printer](#4-a4-printing)            | Feature | Manual print done; unattended open |
 | 5   | [Household chores beyond children's routines](#5-household-chores)        | Feature | Open                               |
 | 6   | [The day's chores on the printed briefing](#6-chores-on-the-briefing)     | Feature | Done                               |
@@ -210,6 +210,12 @@ which has no glyph for it.
 **Options.** Strip or replace emoji in reminder text at render time; or render inline emoji
 from the Noto set the app already ships; or reject/warn in the reminder form.
 
+**Done.** The render adapter drops emoji from household free text before it reaches the receipt
+font, the same rule chore names already had: text reminders, meal labels and agenda lines (the
+day's message already stripped them in its render-def). A reminder typed as emoji only prints
+the vendored Noto artwork, like an `images` reminder, when the app ships art for every emoji in
+it, and stays as written otherwise. The stored snapshot keeps the text as typed (FR-043).
+Inline emoji drawn next to text were left out: at text size the 1-bit threshold loses them.
 
 ## 4. A4 printing
 

@@ -69,18 +69,28 @@ function reminderEmojiImages(
   return images;
 }
 
-/** A chore's name as the slip can print it. The receipt font has no emoji glyphs, so an emoji
- * typed into the name would print as an empty box; the stored snapshot keeps the name as written.
- * A name made only of emoji is left alone rather than printed blank. */
+const EMOJI_CODEPOINTS =
+  /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u{FE0F}|\u{200D}|\u{20E3}/gu;
+
+/** Free text typed by the household (a chore or meal name, a reminder, the day's message, an
+ * agenda line) as the slip can print it. The receipt font has no emoji glyphs, so an emoji typed
+ * into the text would print as an empty box; the stored snapshot keeps the text as written.
+ * Text made only of emoji is left alone rather than printed blank. */
 function printableText(text: string): string {
-  const stripped = text
-    .replace(
-      /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u{FE0F}|\u{200D}|\u{20E3}/gu,
-      ""
-    )
-    .replace(/\s+/g, " ")
-    .trim();
+  const stripped = text.replace(EMOJI_CODEPOINTS, "").replace(/\s+/g, " ").trim();
   return stripped.length > 0 ? stripped : text;
+}
+
+/** The emoji of a text made only of emoji and spaces, one per grapheme (so a ZWJ sequence or a
+ * flag stays whole), or null when the text holds anything else. */
+function emojiOnlyGraphemes(text: string): string[] | null {
+  if (text.trim().length === 0 || text.replace(EMOJI_CODEPOINTS, "").trim().length > 0) {
+    return null;
+  }
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return [...segmenter.segment(text)]
+    .map(({ segment }) => segment)
+    .filter((segment) => segment.trim().length > 0);
 }
 
 /** Characters that print as an empty box on the slip, each with the nearest one that does not.
@@ -264,7 +274,7 @@ export function adaptBlockData(blockType: string, raw: unknown): unknown {
         needArray<string>(blockType, field, data[field], "string").map((b, i) => {
           if (typeof b !== "string")
             throw new AdapterError(blockType, `${field}[${i}]`, "expected string");
-          return b;
+          return printableText(b);
         });
       // Snapshots generated before the household list existed carry `bullets` only.
       return data.household === undefined
@@ -289,8 +299,9 @@ export function adaptBlockData(blockType: string, raw: unknown): unknown {
             items: RemindersData["groups"][number]["items"];
           } = {
             items: items.map((it, ii) => {
+              const value = needString(blockType, `groups[${gi}].items[${ii}].value`, it.value);
               const item: RemindersData["groups"][number]["items"][number] = {
-                value: needString(blockType, `groups[${gi}].items[${ii}].value`, it.value),
+                value: printableText(value),
               };
               if (it.id !== undefined) {
                 item.id = needString(blockType, `groups[${gi}].items[${ii}].id`, it.id);
@@ -306,6 +317,12 @@ export function adaptBlockData(blockType: string, raw: unknown): unknown {
                   item.value
                 );
                 if (images.length > 0) item.images = images;
+              } else {
+                // A text reminder typed as emoji only prints the Noto artwork, like an `images`
+                // reminder, when the app ships it; otherwise the text stays as written.
+                const typed = emojiOnlyGraphemes(value);
+                const images = typed ? reminderEmojiImages(typed, value) : [];
+                if (typed && images.length === typed.length) item.images = images;
               }
               return item;
             }),
@@ -326,7 +343,7 @@ export function adaptBlockData(blockType: string, raw: unknown): unknown {
         if (data[slot] === undefined) continue;
         // Existing snapshots retain scalar slots; new generation stores structured lists.
         if (typeof data[slot] === "string") {
-          out[slot] = needString(blockType, slot, data[slot]);
+          out[slot] = printableText(needString(blockType, slot, data[slot]));
           continue;
         }
         out[slot] = needArray<Record<string, unknown>>(blockType, slot, data[slot], "meal").map(
@@ -339,7 +356,10 @@ export function adaptBlockData(blockType: string, raw: unknown): unknown {
             if (kind !== "recipe" && kind !== "note") {
               throw new AdapterError(blockType, `${field}.kind`, "expected recipe|note");
             }
-            return { kind, label: needString(blockType, `${field}.label`, item.label) };
+            return {
+              kind,
+              label: printableText(needString(blockType, `${field}.label`, item.label)),
+            };
           }
         );
       }

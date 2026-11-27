@@ -1,0 +1,31 @@
+# Telegram bot for Marplanner (docs/features/telegram-bot.md).
+# A separate container that calls the Marplanner API over the compose network. It polls
+# Telegram, so it publishes no port. Use together with ../compose.yaml (and the LAN file, if any):
+#   docker compose --env-file infra/docker/.env.local \
+#     -f infra/docker/compose.yaml -f infra/docker/lan/compose.lan.yaml \
+#     -f infra/docker/telegram/compose.telegram.yaml -p marplanner-home up --build -d
+services:
+  telegram-bot:
+    image: marplanner-telegram-bot:local
+    build:
+      context: ../../integrations/telegram-bot
+    restart: unless-stopped
+    depends_on:
+      - marplanner
+    environment:
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN in infra/docker/.env.local}
+      - TELEGRAM_ALLOWED_USERS=${TELEGRAM_ALLOWED_USERS:?Set TELEGRAM_ALLOWED_USERS in infra/docker/.env.local}
+      - MP_BOOTSTRAP_KEY=${MP_BOOTSTRAP_KEY:?MP_BOOTSTRAP_KEY is required}
+      - LLM_API_KEY=${LLM_API_KEY:?Set LLM_API_KEY in infra/docker/.env.local}
+      - MARPLANNER_URL=http://marplanner:3000${BASE_PATH:-}
+      - LLM_BASE_URL
+      - LLM_MODEL
+      - STT_BASE_URL
+      - STT_API_KEY
+      - STT_MODEL
+    volumes:
+      - telegram-bot-state:/state
+    stop_grace_period: 5s
+
+volumes:
+  telegram-bot-state:

@@ -1,0 +1,13 @@
+{
+  "name": "marplanner-telegram-bot",
+  "private": true,
+  "description": "Telegram bot that makes one-day changes in Marplanner through its HTTP API",
+  "type": "module",
+  "engines": {
+    "node": ">=24.21.0"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test \"test/*.test.ts\""
+  }
+}

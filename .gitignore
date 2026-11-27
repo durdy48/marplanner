@@ -71,3 +71,6 @@ infra/fly/fly.toml
 # Production values pushed to Fly by npm run deploy:fly, and the smoke test's cached device key
 .env.fly
 infra/fly/.smoke-device
+
+# Caddy's local root CA, exported to install on LAN tablets (infra/docker/lan)
+infra/docker/lan/*.crt

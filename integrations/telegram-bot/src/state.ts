@@ -10,6 +10,8 @@ export interface StateData {
   cookie: string | null;
   offset: number;
   batches: Record<string, Batch>;
+  /** Household date of the last morning summary sent. */
+  morningSent: string | null;
 }
 
 export interface StateStore {
@@ -18,7 +20,7 @@ export interface StateStore {
 }
 
 function empty(): StateData {
-  return { cookie: null, offset: 0, batches: {} };
+  return { cookie: null, offset: 0, batches: {}, morningSent: null };
 }
 
 export function fileState(dir: string): StateStore {

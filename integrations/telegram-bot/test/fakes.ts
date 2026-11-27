@@ -7,10 +7,13 @@ import type {
   Marplanner,
   Member,
   MenuItem,
+  Preview,
+  PrintJob,
+  PrintRequest,
   Slot,
 } from "../src/marplanner.ts";
 import { ApiError } from "../src/marplanner.ts";
-import type { InlineButton, Telegram, Update } from "../src/telegram.ts";
+import type { BotCommand, Keyboard, Telegram, Update } from "../src/telegram.ts";
 
 export const MEMBERS: Member[] = [
   { id: "m-papa", displayName: "Papá", lifecycle: "active" },
@@ -36,6 +39,16 @@ export class FakeApi implements Marplanner {
   saved = new Map<string, { input: EventInput; memberIds: string[] }>();
   notes = new Map<string, string>();
   calls: string[] = [];
+  /** Members with the daily briefing switched on. */
+  briefingIds = new Set(["m-ana", "m-leo"]);
+  pausedIds = new Set<string>();
+  /** Stored briefing images by `memberId@date`; absent means no briefing. */
+  previews = new Map<string, Preview>();
+  printingActive = true;
+  /** Job states returned by successive printJob calls, per job id. */
+  jobStates = new Map<string, PrintJob["derivedState"][]>();
+  generated: string[] = [];
+  printed: string[] = [];
   /** Name of a method that throws a 500 on its next call. */
   failOn: string | null = null;
   private seq = 0;
@@ -131,12 +144,45 @@ export class FakeApi implements Marplanner {
     this.step("deleteNote");
     this.notes.delete(`${memberId}@${date}`);
   }
+  async briefingMembers() {
+    return this.members.filter((member) => this.briefingIds.has(member.id));
+  }
+  async generateBriefing(memberId: string, date: string) {
+    this.step("generateBriefing");
+    if (this.pausedIds.has(memberId)) return "paused" as const;
+    this.generated.push(`${memberId}@${date}`);
+    this.previews.set(`${memberId}@${date}`, { kind: "png", png: new Blob([`png ${memberId}`]) });
+    return "generated" as const;
+  }
+  async generateAllBriefings(date: string) {
+    this.step("generateAllBriefings");
+    for (const id of this.briefingIds) await this.generateBriefing(id, date);
+    return "generated" as const;
+  }
+  async briefingPreview(memberId: string, date: string): Promise<Preview> {
+    return this.previews.get(`${memberId}@${date}`) ?? { kind: "missing" };
+  }
+  async printBriefing(memberId: string, date: string): Promise<PrintRequest> {
+    this.step("printBriefing");
+    if (!this.printingActive) return { kind: "inactive" };
+    const preview = this.previews.get(`${memberId}@${date}`);
+    if (!preview) return { kind: "missing" };
+    if (preview.kind === "no-raster") return { kind: "no-raster" };
+    this.printed.push(`${memberId}@${date}`);
+    return { kind: "queued", jobId: `job-${memberId}` };
+  }
+  async printJob(jobId: string): Promise<PrintJob | null> {
+    const states = this.jobStates.get(jobId) ?? ["printed"];
+    const state = states.length > 1 ? states.shift()! : states[0];
+    return { id: jobId, derivedState: state, failureReason: state === "failed" ? "paper" : null };
+  }
 }
 
 export interface Sent {
   chatId: number;
   html: string;
-  buttons?: InlineButton[];
+  keyboard?: Keyboard;
+  photo?: Blob;
 }
 
 export class FakeTelegram implements Telegram {
@@ -144,12 +190,22 @@ export class FakeTelegram implements Telegram {
   answered: string[] = [];
   removed: number[] = [];
   files = new Map<string, Blob>();
+  commands: BotCommand[] = [];
+  /** Chat ids whose sends fail, like a user who never opened the bot. */
+  blocked = new Set<number>();
 
   async getUpdates(): Promise<Update[]> {
     return [];
   }
-  async sendMessage(chatId: number, html: string, buttons?: InlineButton[]) {
-    this.sent.push({ chatId, html, ...(buttons ? { buttons } : {}) });
+  async sendMessage(chatId: number, html: string, keyboard?: Keyboard) {
+    if (this.blocked.has(chatId)) throw new Error("Forbidden: bot can't initiate conversation");
+    this.sent.push({ chatId, html, ...(keyboard ? { keyboard } : {}) });
+  }
+  async sendPhoto(chatId: number, photo: Blob, html: string, keyboard?: Keyboard) {
+    this.sent.push({ chatId, html, photo, ...(keyboard ? { keyboard } : {}) });
+  }
+  async setCommands(commands: readonly BotCommand[]) {
+    this.commands = [...commands];
   }
   async sendTyping() {}
   async answerCallback(callbackId: string) {

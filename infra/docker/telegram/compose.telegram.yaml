@@ -23,6 +23,7 @@ services:
       - STT_BASE_URL
       - STT_API_KEY
       - STT_MODEL
+      - MORNING_SUMMARY_TIME
     volumes:
       - telegram-bot-state:/state
     stop_grace_period: 5s

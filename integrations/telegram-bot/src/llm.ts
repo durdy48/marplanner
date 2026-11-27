@@ -37,7 +37,14 @@ export interface InterpretContext {
 }
 
 /** The actions the model can plan. Each becomes one `ToolCall` named after its `type`. */
-export const ACTIONS = ["add_meal", "add_appointment", "set_note", "show_day", "undo"] as const;
+export const ACTIONS = [
+  "add_meal",
+  "add_appointment",
+  "set_note",
+  "show_day",
+  "show_briefings",
+  "undo",
+] as const;
 
 /** One tool that takes a list of actions. Models such as gpt-oss on Groq return a single tool
  * call per reply even when asked for parallel calls, so several changes in one message travel as
@@ -48,7 +55,7 @@ export const TOOLS = [
     function: {
       name: "plan",
       description:
-        "Record everything the message asks for, in order. Fields per type: add_meal (date, slot, text, mode), add_appointment (date, time, title, members), set_note (date, member, text), show_day (date), undo (none).",
+        "Record everything the message asks for, in order. Fields per type: add_meal (date, slot, text, mode), add_appointment (date, time, title, members), set_note (date, member, text), show_day (date), show_briefings (date), undo (none).",
       parameters: {
         type: "object",
         properties: {
@@ -61,7 +68,7 @@ export const TOOLS = [
                   type: "string",
                   enum: ACTIONS,
                   description:
-                    "add_meal: a meal on one day's menu (one-off). add_appointment: an event on the family calendar. set_note: a short note on one member's printed briefing. show_day: what a day holds. undo: undo the user's last change.",
+                    "add_meal: a meal on one day's menu (one-off). add_appointment: an event on the family calendar. set_note: a short note on one member's printed briefing. show_day: what a day holds (agenda, menu, notes). show_briefings: the printed daily briefings (resúmenes), to view, regenerate or print them. undo: undo the user's last change.",
                 },
                 date: { type: "string", description: "Household date, YYYY-MM-DD" },
                 slot: { type: "string", enum: SLOTS },
@@ -111,7 +118,7 @@ Meal slots: breakfast, lunch (in Spain "comida"), snack ("merienda"), dinner ("c
 
 Rules:
 - Call the plan tool once, listing every action the message asks for, in order. A message may hold several changes: list them all (two meals, a meal and an appointment, ...).
-- No date mentioned: use tomorrow. A weekday name means its next date in the list, today included only if the user says today.
+- No date mentioned: use tomorrow, except for show_briefings, which defaults to today. A weekday name means its next date in the list, today included only if the user says today.
 - Never invent missing details. If a required detail is missing or unclear (which member, which slot), do not call any tool: ask one short question instead.
 - Keep the user's own words for meal texts, titles and notes; fix only obvious dictation errors.
 - Questions and any text you write must be in ${language}, short, without markdown.`;

@@ -1,74 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type BotDeps, createBot } from "../src/bot.ts";
-import type { ChatTurn, InterpretContext, Interpretation } from "../src/llm.ts";
+import { createBot } from "../src/bot.ts";
 import { ModelError } from "../src/llm.ts";
-import { memoryState } from "../src/state.ts";
-import type { Update } from "../src/telegram.ts";
-import { FakeApi, FakeTelegram } from "./fakes.ts";
-
-const PAPA = 111;
-const STRANGER = 999;
-// Friday 27 November 2026, 10:00 in Madrid.
-const NOW = Date.parse("2026-11-27T09:00:00Z");
-
-function setup(answers: Interpretation[] = []) {
-  const api = new FakeApi();
-  const telegram = new FakeTelegram();
-  const state = memoryState();
-  const logs: Record<string, unknown>[] = [];
-  const seen: { context: InterpretContext; turns: ChatTurn[] }[] = [];
-  const transcribed: string[] = [];
-  const deps: BotDeps = {
-    telegram,
-    api,
-    state,
-    allowedUsers: new Set([PAPA]),
-    async interpret(context, turns) {
-      seen.push({ context, turns: [...turns] });
-      const next = answers.shift();
-      if (!next) throw new Error("unexpected model call");
-      return next;
-    },
-    async transcribe(audio) {
-      const text = await audio.text();
-      transcribed.push(text);
-      return text;
-    },
-    now: () => NOW,
-    log: (entry) => logs.push(entry),
-  };
-  return { bot: createBot(deps), api, telegram, state, logs, seen, transcribed };
-}
-
-let updateId = 0;
-function text(from: number, value: string, chatType = "private"): Update {
-  return {
-    update_id: ++updateId,
-    message: {
-      message_id: updateId,
-      from: { id: from },
-      chat: { id: from, type: chatType },
-      text: value,
-    },
-  };
-}
-function press(from: number, data: string, messageId = 1): Update {
-  return {
-    update_id: ++updateId,
-    callback_query: {
-      id: `cb-${updateId}`,
-      from: { id: from },
-      data,
-      message: { message_id: messageId, chat: { id: from, type: "private" } },
-    },
-  };
-}
-const calls = (...list: { name: string; args: Record<string, unknown> }[]): Interpretation => ({
-  kind: "actions",
-  calls: list,
-});
-
+import { calls, nextUpdateId, NOW, PAPA, press, setup, STRANGER, text } from "./harness.ts";
 describe("telegram bot", () => {
   it("ignores anyone not listed, and group chats, without calling anything", async () => {
     const { bot, api, telegram, seen } = setup();
@@ -96,7 +30,7 @@ describe("telegram bot", () => {
       /Cena del sábado, 28 de noviembre<\/b>: Pizza <i>\(en lugar de Lentejas\)<\/i>/
     );
     const batch = state.get().batches[String(PAPA)];
-    assert.deepEqual(reply.buttons, [{ text: "Deshacer", callback_data: `undo:${batch.id}` }]);
+    assert.deepEqual(reply.keyboard, [[{ text: "Deshacer", callback_data: `undo:${batch.id}` }]]);
     assert.ok(!JSON.stringify(logs).includes("pizza") && !JSON.stringify(logs).includes("Pizza"));
   });
 
@@ -172,7 +106,7 @@ describe("telegram bot", () => {
     ]);
     telegram.files.set("voice-1", new Blob(["mañana cena tortilla"]));
     await bot.handle({
-      update_id: ++updateId,
+      update_id: nextUpdateId(),
       message: {
         message_id: 7,
         from: { id: PAPA },
@@ -187,7 +121,7 @@ describe("telegram bot", () => {
   it("refuses voice notes longer than two minutes before downloading them", async () => {
     const { bot, telegram, transcribed } = setup();
     await bot.handle({
-      update_id: ++updateId,
+      update_id: nextUpdateId(),
       message: {
         message_id: 8,
         from: { id: PAPA },
@@ -211,6 +145,8 @@ describe("telegram bot", () => {
       },
       transcribe: async () => "",
       now: () => NOW,
+      sleep: async () => undefined,
+      morningTime: null,
       log: () => undefined,
     });
     await limited.bot.handle(text(PAPA, "mañana cena pizza"));

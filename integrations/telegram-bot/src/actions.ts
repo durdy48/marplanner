@@ -11,7 +11,10 @@ export type Change =
   | { type: "note"; date: string; memberId: string; text: string };
 
 export type Plan =
-  { kind: "changes"; changes: Change[] } | { kind: "show"; date: string } | { kind: "undo" };
+  | { kind: "changes"; changes: Change[] }
+  | { kind: "show"; date: string }
+  | { kind: "briefings"; date: string }
+  | { kind: "undo" };
 
 export type Problem =
   | { code: "unknownMember"; name: string }
@@ -130,14 +133,18 @@ function change(call: ToolCall, context: CheckContext): Change {
 export function checkCalls(calls: readonly ToolCall[], context: CheckContext): Checked {
   try {
     const single = calls.length === 1 ? calls[0] : null;
-    if (calls.some((call) => call.name === "show_day" || call.name === "undo")) {
+    const standalone = ["show_day", "show_briefings", "undo"];
+    if (calls.some((call) => standalone.includes(call.name))) {
       if (!single) throw new Refusal({ code: "oneThingAtATime" });
       if (single.name === "undo") return { ok: true, plan: { kind: "undo" } };
       const value = single.args.date;
       if (typeof value !== "string" || !isCalendarDate(value)) {
         throw new Refusal({ code: "badDate" });
       }
-      return { ok: true, plan: { kind: "show", date: value } };
+      return {
+        ok: true,
+        plan: { kind: single.name === "show_briefings" ? "briefings" : "show", date: value },
+      };
     }
     if (calls.length === 0) throw new Refusal({ code: "unknownAction" });
     return {

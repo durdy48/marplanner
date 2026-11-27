@@ -14,6 +14,8 @@ export interface Config {
   llm: ModelEndpoint;
   stt: ModelEndpoint;
   stateDir: string;
+  /** Household time (HH:MM) of the morning summary; null when it is off. */
+  morningTime: string | null;
 }
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
@@ -44,6 +46,15 @@ export function parseAllowedUsers(value: string): Set<number> {
   return ids;
 }
 
+export function parseMorningTime(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+    throw new ConfigError(`MORNING_SUMMARY_TIME: "${trimmed}" is not a HH:MM time`);
+  }
+  return trimmed;
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const llm: ModelEndpoint = {
     baseUrl: (env.LLM_BASE_URL?.trim() || GROQ_BASE_URL).replace(/\/+$/, ""),
@@ -62,5 +73,6 @@ export function loadConfig(env: Env = process.env): Config {
       model: env.STT_MODEL?.trim() || DEFAULT_STT_MODEL,
     },
     stateDir: env.STATE_DIR?.trim() || "/state",
+    morningTime: parseMorningTime(env.MORNING_SUMMARY_TIME),
   };
 }

@@ -59,6 +59,25 @@ A Telegram voice note is transcribed and then handled exactly like a typed messa
 starts with the transcription in italics, so a misheard word is visible before anyone relies on
 the change.
 
+### User Story 5 — View, regenerate and print the daily briefings
+
+`/resumenes` (or "enséñame los resúmenes") lists the members with the daily briefing switched on.
+Each has three buttons: **View** sends the briefing image as it would print, **Regenerate**
+builds it again from the current data and sends the new image, and **Print** sends it to the
+printer. Two more buttons regenerate or print everyone's, and one switches between today and
+tomorrow. The bot reports when the briefing has printed, failed, or was not picked up within
+three minutes.
+
+The server does not print by itself: printing goes through Marplanner's print queue, which the
+kiosk browser paired with the printer drains ([printing](printing.md)). The tablet has to be on,
+with Marplanner open and the printer connected; a job left waiting still prints when the tablet
+picks it up that day.
+
+### User Story 6 — Get the day every morning
+
+At a configured household time (the home deployment uses 09:30), everyone listed gets today's
+agenda, menu and notes, as `/hoy` shows them, with a button that opens the briefings menu.
+
 ## Requirements
 
 - **FR-001**: The bot MUST answer only Telegram users listed in its configuration and only in
@@ -100,6 +119,18 @@ the change.
   key, the bootstrap key or cookies. They record the action type, the outcome and the Telegram
   user id.
 - **FR-013**: Replies MUST be in the household language (Spanish or English).
+- **FR-014**: The briefing buttons MUST use the existing endpoints: `GET /api/daily-briefing/opt-in`
+  for the list, `POST /api/daily-briefing/generate` and `generate-all` to regenerate,
+  `GET /api/daily-briefing/{memberId}/{date}/preview.png` to view (retried while it answers 202),
+  and `POST /api/daily-briefing/{memberId}/{date}/print` to print. They MUST NOT call the
+  language model.
+- **FR-015**: After a print request the bot MUST follow the job in `GET /api/printing/jobs` for
+  up to three minutes, beside the update loop, and report printed, failed (with its reason),
+  cancelled, or still waiting for the kiosk.
+- **FR-016**: The morning summary MUST be sent at most once per household date, only within three
+  hours after the configured time (a summary missed for longer is skipped), and a parent who
+  cannot be messaged MUST NOT stop the others from getting it. Without `MORNING_SUMMARY_TIME` it
+  is off.
 
 ## Design
 
@@ -149,6 +180,7 @@ less; otherwise the parent gets the rate-limit reply (FR-011).
 | `MP_BOOTSTRAP_KEY`                         | The server's bootstrap key, used once to obtain the device key      |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | OpenAI-compatible chat endpoint (default: Groq)                     |
 | `STT_BASE_URL`, `STT_API_KEY`, `STT_MODEL` | Speech-to-text endpoint; defaults to the `LLM_*` values and Whisper |
+| `MORNING_SUMMARY_TIME`                     | Household time (HH:MM) of the morning summary; unset turns it off   |
 
 Secrets live in `infra/docker/.env.local`, never in the repository.
 
@@ -168,11 +200,14 @@ for Marplanner and Telegram).
 ## Security and privacy
 
 - The device key has full household trust (`*`, ADR-058). Anyone who controls the container, or
-  a listed Telegram account, can make any change the API allows. The bot only exposes the five
-  actions, and the key can be revoked with the `devices` CLI.
+  a listed Telegram account, can make any change the API allows. The bot only exposes its own
+  actions (quick changes, day view, undo, and viewing, regenerating and printing briefings), and
+  the key can be revoked with the `devices` CLI.
 - Message text and voice notes pass through Telegram (bot chats are not end-to-end encrypted)
   and the model provider. The model provider sees what the parent wrote and the members' first
   names, and nothing else from the household (FR-005).
+- Briefing images (names, agenda, notes as they print) also pass through Telegram when a parent
+  views them. They are never sent to the model provider.
 - Telegram user ids are checked on every update, not only at the start of a conversation.
 
 ## Out of scope
@@ -180,7 +215,8 @@ for Marplanner and Telegram).
 - Group chats, and children using the bot.
 - Changing the weekly meal plan, recurring events, reminders or chores.
 - Editing or deleting events other than the bot's own last batch.
-- Messages sent by the bot on its own (morning summaries, alerts).
+- Messages sent by the bot on its own other than the morning summary (alerts, reminders).
+- Printing without the kiosk: the server has no printer connection of its own.
 
 ## Edge Cases
 

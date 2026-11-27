@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ConfigError, loadConfig, parseAllowedUsers } from "../src/config.ts";
+import { ConfigError, loadConfig, parseAllowedUsers, parseMorningTime } from "../src/config.ts";
 
 const BASE = {
   TELEGRAM_BOT_TOKEN: "123:abc",
@@ -40,5 +40,12 @@ describe("config", () => {
     assert.throws(() => loadConfig({ ...BASE, TELEGRAM_BOT_TOKEN: "" }), ConfigError);
     assert.throws(() => parseAllowedUsers("111,@papa"), ConfigError);
     assert.throws(() => parseAllowedUsers(" , "), ConfigError);
+  });
+
+  it("reads the morning summary time, off when unset", () => {
+    assert.equal(loadConfig(BASE).morningTime, null);
+    assert.equal(loadConfig({ ...BASE, MORNING_SUMMARY_TIME: " 09:30 " }).morningTime, "09:30");
+    assert.throws(() => parseMorningTime("9:30"), ConfigError);
+    assert.throws(() => parseMorningTime("24:00"), ConfigError);
   });
 });

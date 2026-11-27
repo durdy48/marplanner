@@ -21,7 +21,41 @@ export function slotName(slot: Slot, language: Language): string {
 
 const TEXT = {
   es: {
-    help: "Escríbeme o mándame una nota de voz con un cambio para un día:\n• «mañana cena pizza»\n• «Ana tiene dentista el jueves a las 17:00»\n• «nota para Leo: lleva el chándal»\n\nTambién: «¿qué hay mañana?» y «deshaz lo último».",
+    briefingsTitle: (date: string) => `Resúmenes del ${date}`,
+    noBriefingMembers: "Nadie tiene el resumen diario activado en Marplanner.",
+    view: "Ver",
+    regenerate: "🔄 Regenerar",
+    print: "🖨️ Imprimir",
+    printAll: "🖨️ Imprimir todos",
+    regenerateAll: "🔄 Regenerar todos",
+    generate: "Generar",
+    toTomorrow: "Mañana →",
+    toToday: "← Hoy",
+    briefingsButton: "📄 Resúmenes",
+    rendering: (name: string) =>
+      `El resumen de ${name} todavía se está dibujando. Prueba en unos segundos.`,
+    missingBriefing: (name: string) => `${name} aún no tiene resumen para ese día.`,
+    noRaster: (name: string) =>
+      `El resumen de ${name} no tiene imagen: se borra a los 14 días o no se pudo dibujar. Regenéralo para tener una nueva.`,
+    paused: (name: string) => `${name} tiene el resumen en pausa ese día.`,
+    regeneratedAll: "Resúmenes regenerados.",
+    busy: "Ya se están generando los resúmenes. Prueba en un momento.",
+    printInactive: "La impresión está desactivada en Marplanner.",
+    queued: (names: string) => `Enviado a la impresora: ${names}. Te aviso cuando salga.`,
+    printed: (names: string) => `🖨️ Impreso: ${names}.`,
+    printFailed: (name: string, reason: string) =>
+      `No se pudo imprimir el resumen de ${name}${reason ? ` (${reason})` : ""}.`,
+    printCancelled: (name: string) =>
+      `Se canceló la impresión de ${name}, porque se regeneró mientras tanto.`,
+    printWaiting: (names: string) =>
+      `La tablet no ha recogido ${names} en 3 minutos. ¿Está encendida, con Marplanner abierto y la impresora conectada? Sigue en la cola y saldrá cuando la tablet lo recoja hoy.`,
+    goodMorning: "Buenos días. Esto es lo de hoy:",
+    commands: {
+      resumenes: "Ver, regenerar o imprimir los resúmenes",
+      hoy: "Qué hay hoy",
+      start: "Qué puedo hacer",
+    },
+    help: "Escríbeme o mándame una nota de voz con un cambio para un día:\n• «mañana cena pizza»\n• «Ana tiene dentista el jueves a las 17:00»\n• «nota para Leo: lleva el chándal»\n\nTambién: «¿qué hay mañana?» y «deshaz lo último».\n\n/resumenes para ver, regenerar o imprimir los resúmenes, y /hoy para lo de hoy.",
     saved: "Guardado:",
     undo: "Deshacer",
     undone: "Deshecho.",
@@ -68,7 +102,41 @@ const TEXT = {
     },
   },
   en: {
-    help: 'Send me a message or a voice note with a change for one day:\n• "pizza for dinner tomorrow"\n• "Ana has the dentist on Thursday at 17:00"\n• "note for Leo: bring the tracksuit"\n\nAlso: "what\'s on tomorrow?" and "undo the last one".',
+    briefingsTitle: (date: string) => `Briefings for ${date}`,
+    noBriefingMembers: "Nobody has the daily briefing switched on in Marplanner.",
+    view: "View",
+    regenerate: "🔄 Regenerate",
+    print: "🖨️ Print",
+    printAll: "🖨️ Print all",
+    regenerateAll: "🔄 Regenerate all",
+    generate: "Generate",
+    toTomorrow: "Tomorrow →",
+    toToday: "← Today",
+    briefingsButton: "📄 Briefings",
+    rendering: (name: string) =>
+      `${name}'s briefing is still being drawn. Try again in a few seconds.`,
+    missingBriefing: (name: string) => `${name} has no briefing for that day yet.`,
+    noRaster: (name: string) =>
+      `${name}'s briefing has no image: images are dropped after 14 days, or drawing failed. Regenerate it for a new one.`,
+    paused: (name: string) => `${name}'s briefing is paused that day.`,
+    regeneratedAll: "Briefings regenerated.",
+    busy: "The briefings are already being generated. Try again in a moment.",
+    printInactive: "Printing is switched off in Marplanner.",
+    queued: (names: string) => `Sent to the printer: ${names}. I'll tell you when it's out.`,
+    printed: (names: string) => `🖨️ Printed: ${names}.`,
+    printFailed: (name: string, reason: string) =>
+      `${name}'s briefing could not be printed${reason ? ` (${reason})` : ""}.`,
+    printCancelled: (name: string) =>
+      `${name}'s print was cancelled because it was regenerated meanwhile.`,
+    printWaiting: (names: string) =>
+      `The tablet hasn't picked up ${names} in 3 minutes. Is it on, with Marplanner open and the printer connected? It stays queued and prints when the tablet picks it up today.`,
+    goodMorning: "Good morning. Here is today:",
+    commands: {
+      resumenes: "View, regenerate or print the briefings",
+      hoy: "What's on today",
+      start: "What I can do",
+    },
+    help: 'Send me a message or a voice note with a change for one day:\n• "pizza for dinner tomorrow"\n• "Ana has the dentist on Thursday at 17:00"\n• "note for Leo: bring the tracksuit"\n\nAlso: "what\'s on tomorrow?" and "undo the last one".\n\n/resumenes to view, regenerate or print the briefings, and /hoy for today.',
     saved: "Saved:",
     undo: "Undo",
     undone: "Undone.",

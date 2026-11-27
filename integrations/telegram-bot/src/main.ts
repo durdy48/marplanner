@@ -5,6 +5,7 @@ import { createBot } from "./bot.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { interpret, transcribe } from "./llm.ts";
 import { createMarplanner } from "./marplanner.ts";
+import { texts } from "./messages.ts";
 import { fileState } from "./state.ts";
 import { createTelegram } from "./telegram.ts";
 
@@ -43,6 +44,8 @@ async function main(): Promise<void> {
     interpret: (context, turns) => interpret(config.llm, context, turns),
     transcribe: (audio, language) => transcribe(config.stt, audio, language),
     now: Date.now,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    morningTime: config.morningTime,
     log,
   });
 
@@ -55,8 +58,22 @@ async function main(): Promise<void> {
     });
   }
 
-  log({ event: "started", users: config.allowedUsers.size, llm: config.llm.model });
+  log({
+    event: "started",
+    users: config.allowedUsers.size,
+    llm: config.llm.model,
+    morning: config.morningTime,
+  });
+  // The menu Telegram shows next to the text box; Spanish, like the household.
+  await telegram
+    .setCommands([
+      { command: "resumenes", description: texts("es").commands.resumenes },
+      { command: "hoy", description: texts("es").commands.hoy },
+      { command: "start", description: texts("es").commands.start },
+    ])
+    .catch((error: unknown) => log({ event: "commands-failed", error: (error as Error).message }));
   while (!stopping) {
+    await bot.tick();
     let updates;
     try {
       updates = await telegram.getUpdates(state.get().offset, POLL_SECONDS);

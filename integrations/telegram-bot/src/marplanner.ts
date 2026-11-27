@@ -50,6 +50,22 @@ export class ApiError extends Error {
   }
 }
 
+export type Preview =
+  { kind: "png"; png: Blob } | { kind: "rendering" } | { kind: "missing" } | { kind: "no-raster" };
+
+export type PrintRequest =
+  | { kind: "queued"; jobId: string }
+  | { kind: "missing" }
+  | { kind: "no-raster" }
+  | { kind: "inactive" };
+
+export interface PrintJob {
+  id: string;
+  derivedState:
+    "pending" | "claimed" | "printed" | "failed" | "cancelled" | "dead-letter" | "retrying";
+  failureReason?: string | null;
+}
+
 export interface MarplannerOptions {
   baseUrl: string;
   bootstrapKey: string;
@@ -75,6 +91,14 @@ export interface Marplanner {
   deleteEvent(eventId: string): Promise<boolean>;
   putNote(input: { memberId: string; date: string; text: string }): Promise<void>;
   deleteNote(memberId: string, date: string): Promise<void>;
+  /** Active members with the daily briefing switched on. */
+  briefingMembers(): Promise<Member[]>;
+  /** Generate one member's briefing; `paused` when their schedule skips that day. */
+  generateBriefing(memberId: string, date: string): Promise<"generated" | "paused">;
+  generateAllBriefings(date: string): Promise<"generated" | "busy">;
+  briefingPreview(memberId: string, date: string): Promise<Preview>;
+  printBriefing(memberId: string, date: string): Promise<PrintRequest>;
+  printJob(jobId: string): Promise<PrintJob | null>;
 }
 
 export const DEVICE_LABEL = "Telegram bot";
@@ -234,5 +258,58 @@ export function createMarplanner(options: MarplannerOptions): Marplanner {
     deleteEvent: (eventId) => remove(`/api/calendar/events/${encodeURIComponent(eventId)}`),
     putNote: (input) => ok("PUT", "/api/daily-messages", input),
     deleteNote: (memberId, date) => ok("DELETE", `/api/daily-messages?${q({ memberId, date })}`),
+    async briefingMembers() {
+      const [members, optIns] = await Promise.all([
+        json<Member[]>("GET", "/api/members"),
+        json<{ memberId: string; enabled: boolean }[]>("GET", "/api/daily-briefing/opt-in"),
+      ]);
+      const enabled = new Set(optIns.filter((row) => row.enabled).map((row) => row.memberId));
+      return members.filter((member) => member.lifecycle === "active" && enabled.has(member.id));
+    },
+    async generateBriefing(memberId, date) {
+      const result = await json<{ skipped?: boolean }>("POST", "/api/daily-briefing/generate", {
+        memberId,
+        date,
+      });
+      return result.skipped ? "paused" : "generated";
+    },
+    async generateAllBriefings(date) {
+      const result = await json<{ status: string }>("POST", "/api/daily-briefing/generate-all", {
+        date,
+      });
+      return result.status === "already_running" ? "busy" : "generated";
+    },
+    async briefingPreview(memberId, date) {
+      const path = `/api/daily-briefing/${encodeURIComponent(memberId)}/${date}/preview.png`;
+      const response = await request("GET", path);
+      if (response.status === 200) return { kind: "png", png: await response.blob() };
+      if (response.status === 202) return { kind: "rendering" };
+      if (response.status === 404) return { kind: "missing" };
+      if (response.status === 409) return { kind: "no-raster" };
+      throw new ApiError(response.status, `GET ${path}`);
+    },
+    async printBriefing(memberId, date) {
+      const path = `/api/daily-briefing/${encodeURIComponent(memberId)}/${date}/print`;
+      const response = await request("POST", path);
+      if (response.ok) {
+        const body = (await response.json()) as { jobId: string };
+        return { kind: "queued", jobId: body.jobId };
+      }
+      if (response.status === 404) return { kind: "missing" };
+      if (response.status === 409) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        return body.error === "printable_raster_missing"
+          ? { kind: "no-raster" }
+          : { kind: "inactive" };
+      }
+      throw new ApiError(response.status, `POST ${path}`);
+    },
+    async printJob(jobId) {
+      const response = await request("GET", "/api/printing/jobs");
+      if (response.status === 503) return null;
+      if (!response.ok) throw new ApiError(response.status, "GET /api/printing/jobs");
+      const body = (await response.json()) as { jobs: PrintJob[] };
+      return body.jobs.find((job) => job.id === jobId) ?? null;
+    },
   };
 }

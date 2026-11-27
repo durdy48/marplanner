@@ -2,8 +2,10 @@
  * the first check (FR-001); everyone else causes no API call, no model call and no reply. */
 
 import { checkCalls, type Change } from "./actions.ts";
+import { briefingData, createBriefings } from "./briefings.ts";
 import { type Language, todayIn } from "./dates.ts";
 import { dayText, readDay } from "./day.ts";
+import { morningDue } from "./morning.ts";
 import { applyBatch, BatchError, undoBatch } from "./executor.ts";
 import type { ChatTurn, InterpretContext, Interpretation } from "./llm.ts";
 import { ModelError } from "./llm.ts";
@@ -25,12 +27,19 @@ export interface BotDeps {
   interpret(context: InterpretContext, turns: readonly ChatTurn[]): Promise<Interpretation>;
   transcribe(audio: Blob, language: Language): Promise<string>;
   now(): number;
+  sleep(ms: number): Promise<void>;
+  /** Household time (HH:MM) of the morning summary; null when it is off. */
+  morningTime: string | null;
   /** Structured log line; callers pass ids and outcomes only, never message text (FR-012). */
   log(entry: Record<string, unknown>): void;
 }
 
 export interface Bot {
   handle(update: Update): Promise<void>;
+  /** Called between polls: sends the morning summary when it is due. */
+  tick(): Promise<void>;
+  /** Resolves when background work (print watchers) has finished. */
+  idle(): Promise<void>;
 }
 
 class VoiceError extends Error {
@@ -55,6 +64,7 @@ export function createBot(deps: BotDeps): Bot {
   const pending = new Map<number, { turns: ChatTurn[]; at: number }>();
   // Errors are worded in the last language Marplanner reported; Spanish until it answers once.
   let language: Language = "es";
+  const briefings = createBriefings(deps);
 
   const allowed = (userId: number | undefined, chatType: string | undefined) =>
     userId !== undefined && chatType === "private" && deps.allowedUsers.has(userId);
@@ -135,7 +145,7 @@ export function createBot(deps: BotDeps): Bot {
     await deps.telegram.sendMessage(
       chatId,
       prefix + savedText(saved, home.language, home.members),
-      [{ text: texts(home.language).undo, callback_data: `undo:${batch.id}` }]
+      [[{ text: texts(home.language).undo, callback_data: `undo:${batch.id}` }]]
     );
     deps.log({
       event: "message",
@@ -183,6 +193,12 @@ export function createBot(deps: BotDeps): Bot {
       await undoLatest(userId, chatId);
       return;
     }
+    if (plan.kind === "briefings") {
+      if (prefix) await deps.telegram.sendMessage(chatId, prefix.trim());
+      await briefings.menu(chatId, plan.date);
+      deps.log({ event: "message", user: userId, outcome: "briefings" });
+      return;
+    }
     if (plan.kind === "show") {
       const day = await readDay(deps.api, plan.date, home.timezone, home.members, home);
       await deps.telegram.sendMessage(
@@ -195,6 +211,54 @@ export function createBot(deps: BotDeps): Bot {
     await save(userId, chatId, plan.changes, home, prefix);
   }
 
+  /** Today's agenda, menu and notes, with a button to the briefings. */
+  async function todayMessage(): Promise<{ html: string; date: string }> {
+    const home = await household();
+    const date = todayIn(home.timezone, deps.now());
+    const day = await readDay(deps.api, date, home.timezone, home.members, home);
+    return { html: dayText(date, day, home.language, home.timezone, home.members), date };
+  }
+
+  function briefingsButton(date: string) {
+    return [[{ text: texts(language).briefingsButton, callback_data: briefingData("m", date) }]];
+  }
+
+  async function showToday(chatId: number) {
+    const { html, date } = await todayMessage();
+    await deps.telegram.sendMessage(chatId, html, briefingsButton(date));
+  }
+
+  // The household timezone, refreshed hourly, so idle ticks do not call Marplanner.
+  let zone: { timezone: string; at: number } | null = null;
+
+  async function sendMorning() {
+    if (!deps.morningTime) return;
+    const now = deps.now();
+    if (!zone || now - zone.at > 3_600_000) {
+      zone = { timezone: (await deps.api.household()).timezone, at: now };
+    }
+    const due = morningDue(now, zone.timezone, deps.morningTime, deps.state.get().morningSent);
+    if (!due) return;
+    const { html, date } = await todayMessage();
+    // Marked first: a crash halfway must not send the summary twice.
+    deps.state.update((data) => {
+      data.morningSent = due;
+    });
+    for (const userId of deps.allowedUsers) {
+      try {
+        await deps.telegram.sendMessage(
+          userId,
+          `${escape(texts(language).goodMorning)}\n\n${html}`,
+          briefingsButton(date)
+        );
+        deps.log({ event: "morning", user: userId, outcome: "sent" });
+      } catch (error) {
+        // A parent who never opened the bot cannot be messaged first (Telegram 403).
+        deps.log({ event: "morning", user: userId, outcome: "failed", error: errorKind(error) });
+      }
+    }
+  }
+
   async function onMessage(message: TelegramMessage, userId: number) {
     const chatId = message.chat.id;
     const text = message.text?.trim();
@@ -205,6 +269,16 @@ export function createBot(deps: BotDeps): Bot {
         // The help text is still useful in the default language.
       }
       await deps.telegram.sendMessage(chatId, escape(texts(language).help));
+      return;
+    }
+    if (text === "/resumenes" || text === "/hoy") {
+      try {
+        if (text === "/resumenes") await briefings.menu(chatId);
+        else await showToday(chatId);
+      } catch (error) {
+        deps.log({ event: "command", user: userId, outcome: "failed", error: errorKind(error) });
+        await deps.telegram.sendMessage(chatId, failureText(error));
+      }
       return;
     }
     if (!text && !message.voice) {
@@ -247,6 +321,20 @@ export function createBot(deps: BotDeps): Bot {
         const chat = callback.message?.chat;
         if (!allowed(callback.from.id, chat?.type) || !chat || !callback.message) return;
         await deps.telegram.answerCallback(callback.id);
+        if (callback.data?.startsWith("b")) {
+          try {
+            await briefings.handleCallback(callback.from.id, chat.id, callback.data);
+          } catch (error) {
+            deps.log({
+              event: "briefing",
+              user: callback.from.id,
+              outcome: "failed",
+              error: errorKind(error),
+            });
+            await deps.telegram.sendMessage(chat.id, failureText(error));
+          }
+          return;
+        }
         const batchId = callback.data?.startsWith("undo:") ? callback.data.slice(5) : null;
         if (batchId === null) return;
         try {
@@ -270,5 +358,13 @@ export function createBot(deps: BotDeps): Bot {
       if (!message || !allowed(message.from?.id, message.chat.type)) return;
       await onMessage(message, message.from!.id);
     },
+    async tick() {
+      try {
+        await sendMorning();
+      } catch (error) {
+        deps.log({ event: "morning", outcome: "failed", error: errorKind(error) });
+      }
+    },
+    idle: () => briefings.idle(),
   };
 }

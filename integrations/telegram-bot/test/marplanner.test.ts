@@ -218,4 +218,82 @@ describe("Marplanner client", () => {
     assert.deepEqual(await api.household(), { timezone: "Europe/Madrid", language: "es" });
     assert.equal(seen.filter((request) => request.url.endsWith("/api/auth/provision")).length, 1);
   });
+
+  it("maps the briefing preview and print answers, and filters briefing members", async () => {
+    const answers: Record<string, Response> = {};
+    const { seen, doFetch } = scripted((request) => {
+      const key = `${request.method} ${request.url.replace("http://m", "")}`;
+      const answer = answers[key];
+      if (!answer) throw new Error(`unexpected ${key}`);
+      return answer.clone();
+    });
+    const api = createMarplanner({
+      baseUrl: "http://m",
+      bootstrapKey: "k",
+      loadCookie: () => "c=1",
+      saveCookie: () => undefined,
+      fetch: doFetch,
+    });
+    const preview = "GET /api/daily-briefing/m1/2026-11-27/preview.png";
+    answers[preview] = new Response(new Blob(["PNG"]), { status: 200 });
+    const png = await api.briefingPreview("m1", "2026-11-27");
+    assert.equal(png.kind === "png" && (await png.png.text()), "PNG");
+    answers[preview] = Response.json({ status: "rendering" }, { status: 202 });
+    assert.deepEqual(await api.briefingPreview("m1", "2026-11-27"), { kind: "rendering" });
+    answers[preview] = Response.json({ error: "not_found" }, { status: 404 });
+    assert.deepEqual(await api.briefingPreview("m1", "2026-11-27"), { kind: "missing" });
+    answers[preview] = Response.json({ error: "printable_raster_missing" }, { status: 409 });
+    assert.deepEqual(await api.briefingPreview("m1", "2026-11-27"), { kind: "no-raster" });
+
+    const print = "POST /api/daily-briefing/m1/2026-11-27/print";
+    answers[print] = Response.json({ jobId: "j1", enqueued: true });
+    assert.deepEqual(await api.printBriefing("m1", "2026-11-27"), { kind: "queued", jobId: "j1" });
+    answers[print] = Response.json(
+      { error: "printable_raster_missing", message: "x" },
+      { status: 409 }
+    );
+    assert.deepEqual(await api.printBriefing("m1", "2026-11-27"), { kind: "no-raster" });
+    answers[print] = Response.json({ error: "plugin_inactive", message: "x" }, { status: 409 });
+    assert.deepEqual(await api.printBriefing("m1", "2026-11-27"), { kind: "inactive" });
+
+    answers["GET /api/printing/jobs"] = Response.json({
+      jobs: [
+        { id: "j1", derivedState: "printed" },
+        { id: "j2", derivedState: "pending" },
+      ],
+    });
+    assert.equal((await api.printJob("j1"))?.derivedState, "printed");
+    assert.equal(await api.printJob("missing"), null);
+    answers["GET /api/printing/jobs"] = Response.json(
+      { error: "plugin_unavailable" },
+      { status: 503 }
+    );
+    assert.equal(await api.printJob("j1"), null);
+
+    answers["GET /api/members"] = Response.json([
+      { id: "m1", displayName: "Ana", lifecycle: "active" },
+      { id: "m2", displayName: "Leo", lifecycle: "active" },
+      { id: "m3", displayName: "Old", lifecycle: "archived" },
+    ]);
+    answers["GET /api/daily-briefing/opt-in"] = Response.json([
+      { memberId: "m1", enabled: true },
+      { memberId: "m2", enabled: false },
+      { memberId: "m3", enabled: true },
+    ]);
+    assert.deepEqual(
+      (await api.briefingMembers()).map((member) => member.id),
+      ["m1"]
+    );
+
+    answers["POST /api/daily-briefing/generate"] = Response.json({
+      skipped: true,
+      reason: "paused",
+      memberId: "m1",
+      date: "2026-11-27",
+    });
+    assert.equal(await api.generateBriefing("m1", "2026-11-27"), "paused");
+    assert.deepEqual(JSON.parse(seen.at(-1)?.body ?? "{}"), { memberId: "m1", date: "2026-11-27" });
+    answers["POST /api/daily-briefing/generate-all"] = Response.json({ status: "already_running" });
+    assert.equal(await api.generateAllBriefings("2026-11-27"), "busy");
+  });
 });

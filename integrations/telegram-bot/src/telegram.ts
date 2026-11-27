@@ -38,9 +38,19 @@ export interface InlineButton {
   callback_data: string;
 }
 
+/** Inline keyboard: one array per row. */
+export type Keyboard = InlineButton[][];
+
+export interface BotCommand {
+  command: string;
+  description: string;
+}
+
 export interface Telegram {
   getUpdates(offset: number, timeoutSeconds: number): Promise<Update[]>;
-  sendMessage(chatId: number, html: string, buttons?: InlineButton[]): Promise<void>;
+  sendMessage(chatId: number, html: string, keyboard?: Keyboard): Promise<void>;
+  sendPhoto(chatId: number, png: Blob, captionHtml: string, keyboard?: Keyboard): Promise<void>;
+  setCommands(commands: readonly BotCommand[]): Promise<void>;
   sendTyping(chatId: number): Promise<void>;
   answerCallback(callbackId: string, text?: string): Promise<void>;
   removeButtons(chatId: number, messageId: number): Promise<void>;
@@ -73,6 +83,26 @@ export function createTelegram(token: string, doFetch: typeof fetch = fetch): Te
     return payload.result as T;
   }
 
+  async function upload(method: string, form: FormData): Promise<void> {
+    let response: Response;
+    try {
+      response = await doFetch(`${base}/${method}`, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (error) {
+      throw new TelegramError(`${method}: ${(error as Error).name}`);
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+    if (!response.ok || !payload?.ok) {
+      throw new TelegramError(`${method}: ${response.status} ${payload?.description ?? ""}`.trim());
+    }
+  }
+
   return {
     getUpdates: (offset, timeoutSeconds) =>
       call<Update[]>(
@@ -80,14 +110,28 @@ export function createTelegram(token: string, doFetch: typeof fetch = fetch): Te
         { offset, timeout: timeoutSeconds, allowed_updates: ["message", "callback_query"] },
         (timeoutSeconds + 15) * 1000
       ),
-    async sendMessage(chatId, html, buttons) {
+    async sendMessage(chatId, html, keyboard) {
       await call("sendMessage", {
         chat_id: chatId,
         text: html,
         parse_mode: "HTML",
         link_preview_options: { is_disabled: true },
-        ...(buttons?.length ? { reply_markup: { inline_keyboard: [buttons] } } : {}),
+        ...(keyboard?.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
       });
+    },
+    async sendPhoto(chatId, png, captionHtml, keyboard) {
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("photo", png, "briefing.png");
+      form.append("caption", captionHtml);
+      form.append("parse_mode", "HTML");
+      if (keyboard?.length) {
+        form.append("reply_markup", JSON.stringify({ inline_keyboard: keyboard }));
+      }
+      await upload("sendPhoto", form);
+    },
+    async setCommands(commands) {
+      await call("setMyCommands", { commands });
     },
     async sendTyping(chatId) {
       await call("sendChatAction", { chat_id: chatId, action: "typing" });

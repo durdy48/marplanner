@@ -4,7 +4,7 @@ import { type BotDeps, createBot } from "../src/bot.ts";
 import type { ChatTurn, InterpretContext, Interpretation } from "../src/llm.ts";
 import { memoryState } from "../src/state.ts";
 import type { Update } from "../src/telegram.ts";
-import { FakeApi, FakeTelegram } from "./fakes.ts";
+import { FakeApi, FakePrinter, FakeTelegram } from "./fakes.ts";
 
 export const PAPA = 111;
 export const STRANGER = 999;
@@ -14,7 +14,8 @@ export const NOW = Date.parse("2026-11-27T09:00:00Z");
 export function setup(
   answers: Interpretation[] = [],
   morningTime: string | null = null,
-  users: number[] = [PAPA]
+  users: number[] = [PAPA],
+  printer: FakePrinter | null = new FakePrinter()
 ) {
   let clock = NOW;
   const api = new FakeApi();
@@ -44,12 +45,13 @@ export function setup(
       clock += ms;
     },
     morningTime,
+    printer,
     log: (entry) => logs.push(entry),
   };
   const setClock = (ms: number) => {
     clock = ms;
   };
-  return { bot: createBot(deps), api, telegram, state, logs, seen, transcribed, setClock };
+  return { bot: createBot(deps), api, telegram, state, logs, seen, transcribed, setClock, printer };
 }
 
 let updateId = 0;

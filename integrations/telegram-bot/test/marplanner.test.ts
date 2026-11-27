@@ -219,7 +219,7 @@ describe("Marplanner client", () => {
     assert.equal(seen.filter((request) => request.url.endsWith("/api/auth/provision")).length, 1);
   });
 
-  it("maps the briefing preview and print answers, and filters briefing members", async () => {
+  it("maps the briefing preview answers, and filters briefing members", async () => {
     const answers: Record<string, Response> = {};
     const { seen, doFetch } = scripted((request) => {
       const key = `${request.method} ${request.url.replace("http://m", "")}`;
@@ -244,31 +244,6 @@ describe("Marplanner client", () => {
     assert.deepEqual(await api.briefingPreview("m1", "2026-11-27"), { kind: "missing" });
     answers[preview] = Response.json({ error: "printable_raster_missing" }, { status: 409 });
     assert.deepEqual(await api.briefingPreview("m1", "2026-11-27"), { kind: "no-raster" });
-
-    const print = "POST /api/daily-briefing/m1/2026-11-27/print";
-    answers[print] = Response.json({ jobId: "j1", enqueued: true });
-    assert.deepEqual(await api.printBriefing("m1", "2026-11-27"), { kind: "queued", jobId: "j1" });
-    answers[print] = Response.json(
-      { error: "printable_raster_missing", message: "x" },
-      { status: 409 }
-    );
-    assert.deepEqual(await api.printBriefing("m1", "2026-11-27"), { kind: "no-raster" });
-    answers[print] = Response.json({ error: "plugin_inactive", message: "x" }, { status: 409 });
-    assert.deepEqual(await api.printBriefing("m1", "2026-11-27"), { kind: "inactive" });
-
-    answers["GET /api/printing/jobs"] = Response.json({
-      jobs: [
-        { id: "j1", derivedState: "printed" },
-        { id: "j2", derivedState: "pending" },
-      ],
-    });
-    assert.equal((await api.printJob("j1"))?.derivedState, "printed");
-    assert.equal(await api.printJob("missing"), null);
-    answers["GET /api/printing/jobs"] = Response.json(
-      { error: "plugin_unavailable" },
-      { status: 503 }
-    );
-    assert.equal(await api.printJob("j1"), null);
 
     answers["GET /api/members"] = Response.json([
       { id: "m1", displayName: "Ana", lifecycle: "active" },

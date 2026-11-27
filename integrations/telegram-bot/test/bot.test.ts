@@ -147,6 +147,7 @@ describe("telegram bot", () => {
       now: () => NOW,
       sleep: async () => undefined,
       morningTime: null,
+      printer: null,
       log: () => undefined,
     });
     await limited.bot.handle(text(PAPA, "mañana cena pizza"));

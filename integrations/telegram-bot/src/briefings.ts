@@ -1,22 +1,36 @@
-/** Daily briefings from the chat: a menu per day with View, Regenerate and Print buttons
- * (User Story 5). No language model is involved. Printing goes through Marplanner's queue: the
- * kiosk browser paired with the printer picks the job up, and a watcher reports the outcome. */
+/** Daily briefings from the chat, on A4 (User Story 5): a menu per day; View sends the A4 sheet
+ * as an image, Print sends it straight to the household's network printer over IPP and follows
+ * the job, and PDF sends it as a document to print from the phone or keep. The sheet is the one
+ * Admin's "Print on A4" lays out, drawn from the stored slip. No language model is involved. */
 
 import { addDays, capitalize, isCalendarDate, type Language, longDate, todayIn } from "./dates.ts";
+import { type IppPrinter, IppError, JobState } from "./ipp.ts";
 import type { Marplanner, Member } from "./marplanner.ts";
 import { escape, texts } from "./messages.ts";
+import { pdfFromPages } from "./pdf.ts";
+import { decodePng, encodePng } from "./png.ts";
+import { pwgDocument } from "./pwg.ts";
+import { type A4Sheet, layoutSheet, pageRenderer, renderPage } from "./sheet.ts";
 import type { Keyboard, Telegram } from "./telegram.ts";
 
-/** How long a print watcher waits for the kiosk to print before telling the parent. */
+/** How long a print watcher follows a job before telling the parent it is still waiting. */
 export const PRINT_WATCH_MS = 3 * 60_000;
 export const PRINT_POLL_MS = 5_000;
-/** A freshly generated briefing may still be drawing; the preview is retried this often. */
+/** A freshly generated briefing may still be drawing; the stored image is retried this often. */
 export const PREVIEW_TRIES = 6;
 export const PREVIEW_RETRY_MS = 2_500;
+/** Resolutions: a sharp phone preview, a printable PDF, and the printer's native PWG raster. */
+export const PREVIEW_DPI = 150;
+export const PDF_DPI = 300;
+export const PRINT_DPI = 600;
+const A4_POINTS: [number, number] = [595, 842];
+const A4_MEDIA = "iso_a4_210x297mm";
 
 export interface BriefingDeps {
   telegram: Telegram;
   api: Marplanner;
+  /** The A4 printer; null when none is configured (Print then sends the PDF). */
+  printer: IppPrinter | null;
   now(): number;
   sleep(ms: number): Promise<void>;
   log(entry: Record<string, unknown>): void;
@@ -31,12 +45,12 @@ export interface Briefings {
   idle(): Promise<void>;
 }
 
-// Callback data must fit Telegram's 64 bytes: a member id of up to 48 characters does.
 // The date is always last, so a member id may itself contain colons (`demo:member:homer`).
-const DATA_RE = /^b([vrpPRm]):(?:(\S{1,48}):)?(\d{4}-\d{2}-\d{2})$/;
+// Callback data must fit Telegram's 64 bytes: a member id of up to 48 characters does.
+const DATA_RE = /^b([vrpfPRm]):(?:(\S{1,48}):)?(\d{4}-\d{2}-\d{2})$/;
 
 export function briefingData(
-  action: "v" | "r" | "p" | "P" | "R" | "m",
+  action: "v" | "r" | "p" | "f" | "P" | "R" | "m",
   date: string,
   memberId?: string
 ): string {
@@ -48,6 +62,8 @@ interface Context {
   today: string;
   members: Member[];
 }
+
+type Sheet = { kind: "sheet"; sheet: A4Sheet } | { kind: "missing" | "no-raster" | "rendering" };
 
 export function createBriefings(deps: BriefingDeps): Briefings {
   const watchers = new Set<Promise<void>>();
@@ -98,53 +114,90 @@ export function createBriefings(deps: BriefingDeps): Briefings {
     );
   }
 
-  function itemKeyboard(ctx: Context, member: Member, date: string): Keyboard {
-    const t = texts(ctx.language);
-    return [
-      [
-        { text: t.print, callback_data: briefingData("p", date, member.id) },
-        { text: t.regenerate, callback_data: briefingData("r", date, member.id) },
-      ],
-    ];
-  }
-
-  async function view(chatId: number, ctx: Context, member: Member, date: string) {
-    const t = texts(ctx.language);
-    const name = escape(member.displayName);
+  /** The stored slip laid out on A4, waiting a little for one still being drawn. */
+  async function loadSheet(member: Member, date: string): Promise<Sheet> {
     for (let attempt = 1; ; attempt++) {
       const preview = await deps.api.briefingPreview(member.id, date);
       if (preview.kind === "png") {
-        await deps.telegram.sendPhoto(
-          chatId,
-          preview.png,
-          `<b>${name}</b> · ${escape(capitalize(longDate(date, ctx.language)))}`,
-          itemKeyboard(ctx, member, date)
-        );
-        return;
+        const slip = decodePng(new Uint8Array(await preview.png.arrayBuffer()));
+        return { kind: "sheet", sheet: layoutSheet(slip) };
       }
-      if (preview.kind === "rendering") {
-        if (attempt < PREVIEW_TRIES) {
-          await deps.sleep(PREVIEW_RETRY_MS);
-          continue;
-        }
-        await deps.telegram.sendMessage(chatId, t.rendering(name));
-        return;
-      }
-      const regenerate = [
+      if (preview.kind !== "rendering" || attempt >= PREVIEW_TRIES) return preview;
+      await deps.sleep(PREVIEW_RETRY_MS);
+    }
+  }
+
+  /** Tells the parent why there is no sheet, with a button to (re)generate it. */
+  async function explainMissing(
+    chatId: number,
+    ctx: Context,
+    member: Member,
+    date: string,
+    kind: "missing" | "no-raster" | "rendering"
+  ) {
+    const t = texts(ctx.language);
+    const name = escape(member.displayName);
+    if (kind === "rendering") {
+      await deps.telegram.sendMessage(chatId, t.rendering(name));
+      return;
+    }
+    await deps.telegram.sendMessage(
+      chatId,
+      kind === "missing" ? t.missingBriefing(name) : t.noRaster(name),
+      [
         [
           {
-            text: preview.kind === "missing" ? t.generate : t.regenerate,
+            text: kind === "missing" ? t.generate : t.regenerate,
             callback_data: briefingData("r", date, member.id),
           },
         ],
-      ];
-      await deps.telegram.sendMessage(
+      ]
+    );
+  }
+
+  function caption(ctx: Context, member: Member, date: string): string {
+    return `<b>${escape(member.displayName)}</b> · ${escape(capitalize(longDate(date, ctx.language)))}`;
+  }
+
+  async function view(chatId: number, ctx: Context, member: Member, date: string) {
+    const loaded = await loadSheet(member, date);
+    if (loaded.kind !== "sheet") return explainMissing(chatId, ctx, member, date, loaded.kind);
+    const t = texts(ctx.language);
+    const keyboard: Keyboard = [
+      [
+        { text: t.print, callback_data: briefingData("p", date, member.id) },
+        { text: t.pdf, callback_data: briefingData("f", date, member.id) },
+        { text: t.regenerate, callback_data: briefingData("r", date, member.id) },
+      ],
+    ];
+    const pages = loaded.sheet.layout.pages.length;
+    for (let page = 0; page < pages; page += 1) {
+      const image = encodePng(renderPage(loaded.sheet, page, PREVIEW_DPI));
+      const suffix = pages > 1 ? ` (${page + 1}/${pages})` : "";
+      await deps.telegram.sendPhoto(
         chatId,
-        preview.kind === "missing" ? t.missingBriefing(name) : t.noRaster(name),
-        regenerate
+        new Blob([new Uint8Array(image)], { type: "image/png" }),
+        caption(ctx, member, date) + suffix,
+        page === pages - 1 ? keyboard : undefined
       );
-      return;
     }
+  }
+
+  async function sendPdf(chatId: number, ctx: Context, member: Member, date: string) {
+    deps.telegram.sendTyping(chatId).catch(() => undefined);
+    const loaded = await loadSheet(member, date);
+    if (loaded.kind !== "sheet") return explainMissing(chatId, ctx, member, date, loaded.kind);
+    const pdf = pdfFromPages(
+      loaded.sheet.layout.pages.map((_, page) => renderPage(loaded.sheet, page, PDF_DPI))
+    );
+    await deps.telegram.sendDocument(
+      chatId,
+      new Blob([new Uint8Array(pdf)], { type: "application/pdf" }),
+      `${member.displayName}-${date}.pdf`,
+      escape(
+        texts(ctx.language).pdfCaption(member.displayName, capitalize(longDate(date, ctx.language)))
+      )
+    );
   }
 
   async function regenerate(chatId: number, ctx: Context, member: Member, date: string) {
@@ -171,38 +224,50 @@ export function createBriefings(deps: BriefingDeps): Briefings {
   }
 
   async function watch(
+    printer: IppPrinter,
     userId: number,
     chatId: number,
     language: Language,
-    queued: { name: string; jobId: string }[]
+    queued: { name: string; jobId: number }[]
   ) {
     const t = texts(language);
     const open = new Map(queued.map((item) => [item.jobId, item.name]));
     const printed: string[] = [];
+    let warnedStop = false;
     const deadline = deps.now() + PRINT_WATCH_MS;
     while (open.size && deps.now() < deadline) {
       await deps.sleep(PRINT_POLL_MS);
       for (const [jobId, name] of [...open]) {
-        const job = await deps.api.printJob(jobId);
-        const state = job?.derivedState ?? "cancelled";
-        if (state === "printed") {
+        const job = await printer.jobState(jobId);
+        if (job.state === JobState.completed) {
           printed.push(name);
-        } else if (state === "failed" || state === "dead-letter") {
-          await deps.telegram.sendMessage(
-            chatId,
-            t.printFailed(name, escape(job?.failureReason ?? ""))
-          );
-        } else if (state === "cancelled") {
-          await deps.telegram.sendMessage(chatId, t.printCancelled(name));
-        } else {
-          continue;
+          open.delete(jobId);
+        } else if (job.state === JobState.canceled || job.state === JobState.aborted) {
+          const reason = job.reasons.filter((value) => value !== "none").join(", ");
+          await deps.telegram.sendMessage(chatId, t.printFailed(name, escape(reason)));
+          open.delete(jobId);
+        } else if (job.state === JobState.stopped && !warnedStop) {
+          // Paper out or a jam: say so once, and keep following the job.
+          warnedStop = true;
+          await deps.telegram.sendMessage(chatId, t.printerStopped);
         }
-        open.delete(jobId);
       }
     }
-    if (printed.length) await deps.telegram.sendMessage(chatId, t.printed(printed.join(", ")));
-    if (open.size)
+    if (printed.length) {
+      let note = "";
+      try {
+        const status = await printer.printerState();
+        if (status.reasons.some((reason) => reason.startsWith("marker-supply-low"))) {
+          note = `\n${t.lowInk}`;
+        }
+      } catch {
+        // The ink warning is a courtesy; the print itself is done.
+      }
+      await deps.telegram.sendMessage(chatId, t.printed(printed.join(", ")) + note);
+    }
+    if (open.size) {
       await deps.telegram.sendMessage(chatId, t.printWaiting([...open.values()].join(", ")));
+    }
     deps.log({
       event: "print",
       user: userId,
@@ -220,26 +285,46 @@ export function createBriefings(deps: BriefingDeps): Briefings {
     date: string
   ) {
     const t = texts(ctx.language);
-    const queued: { name: string; jobId: string }[] = [];
+    const printer = deps.printer;
+    if (!printer) {
+      await deps.telegram.sendMessage(chatId, t.noPrinter);
+      for (const member of members) await sendPdf(chatId, ctx, member, date);
+      return;
+    }
+    deps.telegram.sendTyping(chatId).catch(() => undefined);
+    const queued: { name: string; jobId: number }[] = [];
     for (const member of members) {
-      const name = escape(member.displayName);
-      const result = await deps.api.printBriefing(member.id, date);
-      if (result.kind === "queued") queued.push({ name, jobId: result.jobId });
-      else if (result.kind === "inactive") {
-        await deps.telegram.sendMessage(chatId, t.printInactive);
-        return;
-      } else {
-        await deps.telegram.sendMessage(
-          chatId,
-          result.kind === "missing" ? t.missingBriefing(name) : t.noRaster(name),
-          [[{ text: t.regenerate, callback_data: briefingData("r", date, member.id) }]]
-        );
+      const loaded = await loadSheet(member, date);
+      if (loaded.kind !== "sheet") {
+        await explainMissing(chatId, ctx, member, date, loaded.kind);
+        continue;
+      }
+      const document = pwgDocument(
+        loaded.sheet.layout.pages.map((_, page) => pageRenderer(loaded.sheet, page, PRINT_DPI)),
+        { dpi: PRINT_DPI, pageSizePt: A4_POINTS, pageSizeName: A4_MEDIA }
+      );
+      try {
+        const jobId = await printer.printJob(document, {
+          jobName: `${member.displayName} ${date}`,
+          documentFormat: "image/pwg-raster",
+          media: A4_MEDIA,
+          colorMode: "monochrome",
+        });
+        queued.push({ name: escape(member.displayName), jobId });
+      } catch (error) {
+        if (error instanceof IppError && error.status === 0) {
+          await deps.telegram.sendMessage(chatId, t.printerUnreachable);
+          deps.log({ event: "print", user: userId, outcome: "unreachable" });
+          break;
+        }
+        const reason = error instanceof IppError ? `IPP 0x${error.status.toString(16)}` : "";
+        await deps.telegram.sendMessage(chatId, t.printFailed(escape(member.displayName), reason));
       }
     }
     if (!queued.length) return;
     await deps.telegram.sendMessage(chatId, t.queued(queued.map((item) => item.name).join(", ")));
     // The watcher runs beside the update loop, so other messages are not held up for minutes.
-    const watcher = watch(userId, chatId, ctx.language, queued)
+    const watcher = watch(printer, userId, chatId, ctx.language, queued)
       .catch((error: unknown) => {
         deps.log({
           event: "print",
@@ -277,6 +362,8 @@ export function createBriefings(deps: BriefingDeps): Briefings {
           await view(chatId, ctx, member, date);
         } else if (action === "r") {
           await regenerate(chatId, ctx, member, date);
+        } else if (action === "f") {
+          await sendPdf(chatId, ctx, member, date);
         } else {
           await print(userId, chatId, ctx, [member], date);
         }

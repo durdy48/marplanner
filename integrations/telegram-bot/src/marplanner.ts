@@ -53,19 +53,6 @@ export class ApiError extends Error {
 export type Preview =
   { kind: "png"; png: Blob } | { kind: "rendering" } | { kind: "missing" } | { kind: "no-raster" };
 
-export type PrintRequest =
-  | { kind: "queued"; jobId: string }
-  | { kind: "missing" }
-  | { kind: "no-raster" }
-  | { kind: "inactive" };
-
-export interface PrintJob {
-  id: string;
-  derivedState:
-    "pending" | "claimed" | "printed" | "failed" | "cancelled" | "dead-letter" | "retrying";
-  failureReason?: string | null;
-}
-
 export interface MarplannerOptions {
   baseUrl: string;
   bootstrapKey: string;
@@ -97,8 +84,6 @@ export interface Marplanner {
   generateBriefing(memberId: string, date: string): Promise<"generated" | "paused">;
   generateAllBriefings(date: string): Promise<"generated" | "busy">;
   briefingPreview(memberId: string, date: string): Promise<Preview>;
-  printBriefing(memberId: string, date: string): Promise<PrintRequest>;
-  printJob(jobId: string): Promise<PrintJob | null>;
 }
 
 export const DEVICE_LABEL = "Telegram bot";
@@ -287,29 +272,6 @@ export function createMarplanner(options: MarplannerOptions): Marplanner {
       if (response.status === 404) return { kind: "missing" };
       if (response.status === 409) return { kind: "no-raster" };
       throw new ApiError(response.status, `GET ${path}`);
-    },
-    async printBriefing(memberId, date) {
-      const path = `/api/daily-briefing/${encodeURIComponent(memberId)}/${date}/print`;
-      const response = await request("POST", path);
-      if (response.ok) {
-        const body = (await response.json()) as { jobId: string };
-        return { kind: "queued", jobId: body.jobId };
-      }
-      if (response.status === 404) return { kind: "missing" };
-      if (response.status === 409) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
-        return body.error === "printable_raster_missing"
-          ? { kind: "no-raster" }
-          : { kind: "inactive" };
-      }
-      throw new ApiError(response.status, `POST ${path}`);
-    },
-    async printJob(jobId) {
-      const response = await request("GET", "/api/printing/jobs");
-      if (response.status === 503) return null;
-      if (!response.ok) throw new ApiError(response.status, "GET /api/printing/jobs");
-      const body = (await response.json()) as { jobs: PrintJob[] };
-      return body.jobs.find((job) => job.id === jobId) ?? null;
     },
   };
 }

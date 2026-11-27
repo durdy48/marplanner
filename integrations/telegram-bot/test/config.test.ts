@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ConfigError, loadConfig, parseAllowedUsers, parseMorningTime } from "../src/config.ts";
+import {
+  ConfigError,
+  loadConfig,
+  parseAllowedUsers,
+  parseMorningTime,
+  parsePrinterUrl,
+} from "../src/config.ts";
 
 const BASE = {
   TELEGRAM_BOT_TOKEN: "123:abc",
@@ -47,5 +53,15 @@ describe("config", () => {
     assert.equal(loadConfig({ ...BASE, MORNING_SUMMARY_TIME: " 09:30 " }).morningTime, "09:30");
     assert.throws(() => parseMorningTime("9:30"), ConfigError);
     assert.throws(() => parseMorningTime("24:00"), ConfigError);
+  });
+
+  it("reads the printer address, off when unset", () => {
+    assert.equal(loadConfig(BASE).printerUrl, null);
+    assert.equal(
+      loadConfig({ ...BASE, PRINTER_URL: "ipp://192.168.1.196:631/ipp/print" }).printerUrl,
+      "ipp://192.168.1.196:631/ipp/print"
+    );
+    assert.throws(() => parsePrinterUrl("http://192.168.1.196/"), ConfigError);
+    assert.throws(() => parsePrinterUrl("ipp://printer"), ConfigError);
   });
 });

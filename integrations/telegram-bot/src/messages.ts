@@ -40,15 +40,20 @@ const TEXT = {
     paused: (name: string) => `${name} tiene el resumen en pausa ese día.`,
     regeneratedAll: "Resúmenes regenerados.",
     busy: "Ya se están generando los resúmenes. Prueba en un momento.",
-    printInactive: "La impresión está desactivada en Marplanner.",
+    pdf: "📄 PDF",
     queued: (names: string) => `Enviado a la impresora: ${names}. Te aviso cuando salga.`,
     printed: (names: string) => `🖨️ Impreso: ${names}.`,
     printFailed: (name: string, reason: string) =>
-      `No se pudo imprimir el resumen de ${name}${reason ? ` (${reason})` : ""}.`,
-    printCancelled: (name: string) =>
-      `Se canceló la impresión de ${name}, porque se regeneró mientras tanto.`,
+      `No se pudo imprimir ${name}${reason ? ` (${reason})` : ""}.`,
     printWaiting: (names: string) =>
-      `La tablet no ha recogido ${names} en 3 minutos. ¿Está encendida, con Marplanner abierto y la impresora conectada? Sigue en la cola y saldrá cuando la tablet lo recoja hoy.`,
+      `${names} sigue en la impresora después de 3 minutos. Mira si está encendida y tiene papel.`,
+    printerStopped: "La impresora se ha parado: ¿le falta papel o hay un atasco?",
+    printerUnreachable: "No encuentro la impresora. ¿Está encendida y conectada a la wifi?",
+    lowInk: "La impresora avisa de que queda poca tinta.",
+    noPrinter:
+      "No hay impresora configurada, así que te mando el PDF para imprimirlo desde el móvil.",
+    pdfCaption: (name: string, date: string) =>
+      `${name} · ${date}. Ábrelo y pulsa Compartir → Imprimir.`,
     goodMorning: "Buenos días. Esto es lo de hoy:",
     commands: {
       resumenes: "Ver, regenerar o imprimir los resúmenes",
@@ -121,15 +126,18 @@ const TEXT = {
     paused: (name: string) => `${name}'s briefing is paused that day.`,
     regeneratedAll: "Briefings regenerated.",
     busy: "The briefings are already being generated. Try again in a moment.",
-    printInactive: "Printing is switched off in Marplanner.",
+    pdf: "📄 PDF",
     queued: (names: string) => `Sent to the printer: ${names}. I'll tell you when it's out.`,
     printed: (names: string) => `🖨️ Printed: ${names}.`,
     printFailed: (name: string, reason: string) =>
-      `${name}'s briefing could not be printed${reason ? ` (${reason})` : ""}.`,
-    printCancelled: (name: string) =>
-      `${name}'s print was cancelled because it was regenerated meanwhile.`,
+      `${name} could not be printed${reason ? ` (${reason})` : ""}.`,
     printWaiting: (names: string) =>
-      `The tablet hasn't picked up ${names} in 3 minutes. Is it on, with Marplanner open and the printer connected? It stays queued and prints when the tablet picks it up today.`,
+      `${names} is still at the printer after 3 minutes. Check that it is on and has paper.`,
+    printerStopped: "The printer has stopped: is it out of paper or jammed?",
+    printerUnreachable: "I can't find the printer. Is it on and connected to the wifi?",
+    lowInk: "The printer reports that ink is low.",
+    noPrinter: "No printer is configured, so here is the PDF to print from your phone.",
+    pdfCaption: (name: string, date: string) => `${name} · ${date}. Open it and tap Share → Print.`,
     goodMorning: "Good morning. Here is today:",
     commands: {
       resumenes: "View, regenerate or print the briefings",

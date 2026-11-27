@@ -16,6 +16,8 @@ export interface Config {
   stateDir: string;
   /** Household time (HH:MM) of the morning summary; null when it is off. */
   morningTime: string | null;
+  /** IPP address of the A4 printer, e.g. ipp://192.168.1.196:631/ipp/print; null when none. */
+  printerUrl: string | null;
 }
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
@@ -55,6 +57,15 @@ export function parseMorningTime(value: string | undefined): string | null {
   return trimmed;
 }
 
+export function parsePrinterUrl(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (!/^ipps?:\/\/[^/\s]+\/\S*$/.test(trimmed)) {
+    throw new ConfigError(`PRINTER_URL: "${trimmed}" is not an ipp:// address`);
+  }
+  return trimmed;
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const llm: ModelEndpoint = {
     baseUrl: (env.LLM_BASE_URL?.trim() || GROQ_BASE_URL).replace(/\/+$/, ""),
@@ -74,5 +85,6 @@ export function loadConfig(env: Env = process.env): Config {
     },
     stateDir: env.STATE_DIR?.trim() || "/state",
     morningTime: parseMorningTime(env.MORNING_SUMMARY_TIME),
+    printerUrl: parsePrinterUrl(env.PRINTER_URL),
   };
 }

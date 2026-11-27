@@ -5,6 +5,7 @@ import { checkCalls, type Change } from "./actions.ts";
 import { briefingData, createBriefings } from "./briefings.ts";
 import { type Language, todayIn } from "./dates.ts";
 import { dayText, readDay } from "./day.ts";
+import type { IppPrinter } from "./ipp.ts";
 import { morningDue } from "./morning.ts";
 import { applyBatch, BatchError, undoBatch } from "./executor.ts";
 import type { ChatTurn, InterpretContext, Interpretation } from "./llm.ts";
@@ -28,6 +29,8 @@ export interface BotDeps {
   transcribe(audio: Blob, language: Language): Promise<string>;
   now(): number;
   sleep(ms: number): Promise<void>;
+  /** The A4 network printer; null when none is configured. */
+  printer: IppPrinter | null;
   /** Household time (HH:MM) of the morning summary; null when it is off. */
   morningTime: string | null;
   /** Structured log line; callers pass ids and outcomes only, never message text (FR-012). */

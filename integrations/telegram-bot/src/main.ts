@@ -3,6 +3,7 @@
 
 import { createBot } from "./bot.ts";
 import { ConfigError, loadConfig } from "./config.ts";
+import { createIppPrinter } from "./ipp.ts";
 import { interpret, transcribe } from "./llm.ts";
 import { createMarplanner } from "./marplanner.ts";
 import { texts } from "./messages.ts";
@@ -46,6 +47,7 @@ async function main(): Promise<void> {
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     morningTime: config.morningTime,
+    printer: config.printerUrl ? createIppPrinter(config.printerUrl) : null,
     log,
   });
 
@@ -63,6 +65,7 @@ async function main(): Promise<void> {
     users: config.allowedUsers.size,
     llm: config.llm.model,
     morning: config.morningTime,
+    printer: config.printerUrl !== null,
   });
   // The menu Telegram shows next to the text box; Spanish, like the household.
   await telegram

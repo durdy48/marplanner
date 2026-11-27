@@ -8,11 +8,11 @@ import type {
   Member,
   MenuItem,
   Preview,
-  PrintJob,
-  PrintRequest,
   Slot,
 } from "../src/marplanner.ts";
 import { ApiError } from "../src/marplanner.ts";
+import { IppError, type IppPrinter, JobState, type PrintOptions } from "../src/ipp.ts";
+import { encodePng } from "../src/png.ts";
 import type { BotCommand, Keyboard, Telegram, Update } from "../src/telegram.ts";
 
 export const MEMBERS: Member[] = [
@@ -44,11 +44,7 @@ export class FakeApi implements Marplanner {
   pausedIds = new Set<string>();
   /** Stored briefing images by `memberId@date`; absent means no briefing. */
   previews = new Map<string, Preview>();
-  printingActive = true;
-  /** Job states returned by successive printJob calls, per job id. */
-  jobStates = new Map<string, PrintJob["derivedState"][]>();
   generated: string[] = [];
-  printed: string[] = [];
   /** Name of a method that throws a 500 on its next call. */
   failOn: string | null = null;
   private seq = 0;
@@ -151,7 +147,7 @@ export class FakeApi implements Marplanner {
     this.step("generateBriefing");
     if (this.pausedIds.has(memberId)) return "paused" as const;
     this.generated.push(`${memberId}@${date}`);
-    this.previews.set(`${memberId}@${date}`, { kind: "png", png: new Blob([`png ${memberId}`]) });
+    this.previews.set(`${memberId}@${date}`, slipPreview());
     return "generated" as const;
   }
   async generateAllBriefings(date: string) {
@@ -162,20 +158,6 @@ export class FakeApi implements Marplanner {
   async briefingPreview(memberId: string, date: string): Promise<Preview> {
     return this.previews.get(`${memberId}@${date}`) ?? { kind: "missing" };
   }
-  async printBriefing(memberId: string, date: string): Promise<PrintRequest> {
-    this.step("printBriefing");
-    if (!this.printingActive) return { kind: "inactive" };
-    const preview = this.previews.get(`${memberId}@${date}`);
-    if (!preview) return { kind: "missing" };
-    if (preview.kind === "no-raster") return { kind: "no-raster" };
-    this.printed.push(`${memberId}@${date}`);
-    return { kind: "queued", jobId: `job-${memberId}` };
-  }
-  async printJob(jobId: string): Promise<PrintJob | null> {
-    const states = this.jobStates.get(jobId) ?? ["printed"];
-    const state = states.length > 1 ? states.shift()! : states[0];
-    return { id: jobId, derivedState: state, failureReason: state === "failed" ? "paper" : null };
-  }
 }
 
 export interface Sent {
@@ -183,6 +165,8 @@ export interface Sent {
   html: string;
   keyboard?: Keyboard;
   photo?: Blob;
+  document?: Blob;
+  filename?: string;
 }
 
 export class FakeTelegram implements Telegram {
@@ -204,6 +188,9 @@ export class FakeTelegram implements Telegram {
   async sendPhoto(chatId: number, photo: Blob, html: string, keyboard?: Keyboard) {
     this.sent.push({ chatId, html, photo, ...(keyboard ? { keyboard } : {}) });
   }
+  async sendDocument(chatId: number, document: Blob, filename: string, html: string) {
+    this.sent.push({ chatId, html, document, filename });
+  }
   async setCommands(commands: readonly BotCommand[]) {
     this.commands = [...commands];
   }
@@ -223,5 +210,50 @@ export class FakeTelegram implements Telegram {
     const message = this.sent.at(-1);
     if (!message) throw new Error("nothing sent");
     return message;
+  }
+}
+
+/** A real slip PNG like Marplanner stores: 576 dots wide, 8-bit grey, blocks that each start
+ * with a full-width dark header band after white space, then lines of "text". */
+export function slipPng(blocks = 6, blockRows = 300): Buffer {
+  const width = 576;
+  const height = blocks * blockRows;
+  const grey = new Uint8Array(width * height).fill(255);
+  for (let block = 0; block < blocks; block += 1) {
+    const top = block * blockRows + 20;
+    for (let y = top; y < top + 24; y += 1) grey.fill(0, y * width, (y + 1) * width);
+    for (let line = 0; line < 8; line += 1) {
+      const y0 = top + 40 + line * 28;
+      for (let y = y0; y < y0 + 14; y += 1) grey.fill(0, y * width + 30, y * width + 400);
+    }
+  }
+  return encodePng({ width, height, grey });
+}
+
+export function slipPreview(): Preview {
+  return { kind: "png", png: new Blob([new Uint8Array(slipPng())], { type: "image/png" }) };
+}
+
+/** An IPP printer that records documents; each job walks through `states`. */
+export class FakePrinter implements IppPrinter {
+  jobs: { document: Buffer; options: PrintOptions }[] = [];
+  states: number[] = [JobState.processing, JobState.completed];
+  reasons: string[] = [];
+  printerReasons: string[] = ["none"];
+  unreachable = false;
+  private polls = new Map<number, number>();
+
+  async printJob(document: Buffer, options: PrintOptions) {
+    if (this.unreachable) throw new IppError(0, "printer unreachable: ECONNREFUSED");
+    this.jobs.push({ document, options });
+    return this.jobs.length;
+  }
+  async jobState(jobId: number) {
+    const poll = this.polls.get(jobId) ?? 0;
+    this.polls.set(jobId, poll + 1);
+    return { state: this.states[Math.min(poll, this.states.length - 1)], reasons: this.reasons };
+  }
+  async printerState() {
+    return { state: 3, reasons: this.printerReasons };
   }
 }

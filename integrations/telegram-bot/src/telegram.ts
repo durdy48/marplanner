@@ -51,6 +51,7 @@ export interface Telegram {
   sendMessage(chatId: number, html: string, keyboard?: Keyboard): Promise<void>;
   sendPhoto(chatId: number, png: Blob, captionHtml: string, keyboard?: Keyboard): Promise<void>;
   setCommands(commands: readonly BotCommand[]): Promise<void>;
+  sendDocument(chatId: number, file: Blob, filename: string, captionHtml: string): Promise<void>;
   sendTyping(chatId: number): Promise<void>;
   answerCallback(callbackId: string, text?: string): Promise<void>;
   removeButtons(chatId: number, messageId: number): Promise<void>;
@@ -129,6 +130,14 @@ export function createTelegram(token: string, doFetch: typeof fetch = fetch): Te
         form.append("reply_markup", JSON.stringify({ inline_keyboard: keyboard }));
       }
       await upload("sendPhoto", form);
+    },
+    async sendDocument(chatId, file, filename, captionHtml) {
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("document", file, filename);
+      form.append("caption", captionHtml);
+      form.append("parse_mode", "HTML");
+      await upload("sendDocument", form);
     },
     async setCommands(commands) {
       await call("setMyCommands", { commands });

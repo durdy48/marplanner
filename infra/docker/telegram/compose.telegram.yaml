@@ -8,7 +8,9 @@ services:
   telegram-bot:
     image: marplanner-telegram-bot:local
     build:
-      context: ../../integrations/telegram-bot
+      # The repository root: the bot imports Admin's A4 layout from src/.
+      context: ../..
+      dockerfile: integrations/telegram-bot/Dockerfile
     restart: unless-stopped
     depends_on:
       - marplanner
@@ -24,6 +26,7 @@ services:
       - STT_API_KEY
       - STT_MODEL
       - MORNING_SUMMARY_TIME
+      - PRINTER_URL
     volumes:
       - telegram-bot-state:/state
     stop_grace_period: 5s

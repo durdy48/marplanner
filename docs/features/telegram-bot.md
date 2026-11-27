@@ -59,19 +59,22 @@ A Telegram voice note is transcribed and then handled exactly like a typed messa
 starts with the transcription in italics, so a misheard word is visible before anyone relies on
 the change.
 
-### User Story 5 — View, regenerate and print the daily briefings
+### User Story 5 — View, regenerate and print the daily briefings on A4
 
 `/resumenes` (or "enséñame los resúmenes") lists the members with the daily briefing switched on.
-Each has three buttons: **View** sends the briefing image as it would print, **Regenerate**
-builds it again from the current data and sends the new image, and **Print** sends it to the
-printer. Two more buttons regenerate or print everyone's, and one switches between today and
-tomorrow. The bot reports when the briefing has printed, failed, or was not picked up within
-three minutes.
+Each has **View**, **Regenerate** and **Print** buttons; two more regenerate or print everyone's,
+and one switches between today and tomorrow. The household has an ordinary A4 printer and no
+thermal one, so everything is on A4, laid out exactly as Admin → Briefings → "Print on A4" does:
+the stored slip cut between blocks into two to four columns on one side of the page (the bot
+imports the same `a4Layout.ts`).
 
-The server does not print by itself: printing goes through Marplanner's print queue, which the
-kiosk browser paired with the printer drains ([printing](printing.md)). The tablet has to be on,
-with Marplanner open and the printer connected; a job left waiting still prints when the tablet
-picks it up that day.
+- **View** sends the A4 sheet as an image, with Print, PDF and Regenerate buttons under it.
+- **PDF** sends the sheet as a PDF, to print from the phone (Share → Print, AirPrint) or keep.
+- **Print** sends the sheet straight to the household's network printer over IPP, as a PWG
+  Raster page (the format IPP Everywhere and AirPrint printers accept; the Canon TS6500i at home
+  takes no PDF), and follows the job: it reports when the page is out, when the printer stops
+  (paper, jam), when the job is cancelled or aborted, or when it is still there after three
+  minutes, and mentions low ink. Without a configured printer, Print sends the PDF instead.
 
 ### User Story 6 — Get the day every morning
 
@@ -119,14 +122,17 @@ agenda, menu and notes, as `/hoy` shows them, with a button that opens the brief
   key, the bootstrap key or cookies. They record the action type, the outcome and the Telegram
   user id.
 - **FR-013**: Replies MUST be in the household language (Spanish or English).
-- **FR-014**: The briefing buttons MUST use the existing endpoints: `GET /api/daily-briefing/opt-in`
-  for the list, `POST /api/daily-briefing/generate` and `generate-all` to regenerate,
-  `GET /api/daily-briefing/{memberId}/{date}/preview.png` to view (retried while it answers 202),
-  and `POST /api/daily-briefing/{memberId}/{date}/print` to print. They MUST NOT call the
-  language model.
-- **FR-015**: After a print request the bot MUST follow the job in `GET /api/printing/jobs` for
-  up to three minutes, beside the update loop, and report printed, failed (with its reason),
-  cancelled, or still waiting for the kiosk.
+- **FR-014**: The briefing buttons MUST use `GET /api/daily-briefing/opt-in` for the list,
+  `POST /api/daily-briefing/generate` and `generate-all` to regenerate, and
+  `GET /api/daily-briefing/{memberId}/{date}/preview.png` (retried while it answers 202) for the
+  stored slip. The A4 sheet MUST be laid out by `src/client/daily-briefing/admin/a4Layout.ts`,
+  so it matches the browser's "Print on A4". They MUST NOT call the language model, and MUST
+  NOT use Marplanner's thermal print queue.
+- **FR-015**: Print MUST send one IPP Print-Job per member (`image/pwg-raster`, `sgray_8` at
+  600 dpi, `iso_a4_210x297mm`, monochrome, one-sided) to `PRINTER_URL`, then follow it with
+  Get-Job-Attributes for up to three minutes beside the update loop, and report completed,
+  canceled or aborted (with `job-state-reasons`), a stopped printer (once), or still waiting. An
+  unreachable printer MUST be reported as such.
 - **FR-016**: The morning summary MUST be sent at most once per household date, only within three
   hours after the configured time (a summary missed for longer is skipped), and a parent who
   cannot be messaged MUST NOT stop the others from getting it. Without `MORNING_SUMMARY_TIME` it
@@ -172,15 +178,16 @@ less; otherwise the parent gets the rate-limit reply (FR-011).
 
 ### Configuration
 
-| Variable                                   | Meaning                                                             |
-| ------------------------------------------ | ------------------------------------------------------------------- |
-| `TELEGRAM_BOT_TOKEN`                       | Token from @BotFather                                               |
-| `TELEGRAM_ALLOWED_USERS`                   | Comma-separated Telegram user ids                                   |
-| `MARPLANNER_URL`                           | Default `http://marplanner:3000`                                    |
-| `MP_BOOTSTRAP_KEY`                         | The server's bootstrap key, used once to obtain the device key      |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | OpenAI-compatible chat endpoint (default: Groq)                     |
-| `STT_BASE_URL`, `STT_API_KEY`, `STT_MODEL` | Speech-to-text endpoint; defaults to the `LLM_*` values and Whisper |
-| `MORNING_SUMMARY_TIME`                     | Household time (HH:MM) of the morning summary; unset turns it off   |
+| Variable                                   | Meaning                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `TELEGRAM_BOT_TOKEN`                       | Token from @BotFather                                                                            |
+| `TELEGRAM_ALLOWED_USERS`                   | Comma-separated Telegram user ids                                                                |
+| `MARPLANNER_URL`                           | Default `http://marplanner:3000`                                                                 |
+| `MP_BOOTSTRAP_KEY`                         | The server's bootstrap key, used once to obtain the device key                                   |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | OpenAI-compatible chat endpoint (default: Groq)                                                  |
+| `STT_BASE_URL`, `STT_API_KEY`, `STT_MODEL` | Speech-to-text endpoint; defaults to the `LLM_*` values and Whisper                              |
+| `PRINTER_URL`                              | IPP address of the A4 printer, e.g. `ipp://192.168.1.50:631/ipp/print`; unset sends PDFs instead |
+| `MORNING_SUMMARY_TIME`                     | Household time (HH:MM) of the morning summary; unset turns it off                                |
 
 Secrets live in `infra/docker/.env.local`, never in the repository.
 
@@ -208,6 +215,9 @@ for Marplanner and Telegram).
   names, and nothing else from the household (FR-005).
 - Briefing images (names, agenda, notes as they print) also pass through Telegram when a parent
   views them. They are never sent to the model provider.
+- The printer is reached over plain IPP on the home network, without authentication; the job
+  name (member and date) shows on the printer's queue. A container cannot resolve `.local`
+  names, so `PRINTER_URL` uses the printer's IP, which should be reserved in the router.
 - Telegram user ids are checked on every update, not only at the start of a conversation.
 
 ## Out of scope
@@ -216,7 +226,8 @@ for Marplanner and Telegram).
 - Changing the weekly meal plan, recurring events, reminders or chores.
 - Editing or deleting events other than the bot's own last batch.
 - Messages sent by the bot on its own other than the morning summary (alerts, reminders).
-- Printing without the kiosk: the server has no printer connection of its own.
+- Thermal printing from the bot: it prints on A4 only. Marplanner's automatic print trigger
+  is unchanged.
 
 ## Edge Cases
 

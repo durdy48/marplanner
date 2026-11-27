@@ -1249,6 +1249,32 @@ export function readBriefingPng(memberId: string, date: string): BriefingPngResu
   return { found: true, png: row.png, generating };
 }
 
+/** Days of briefings, today included, that keep their stored image. */
+export const BRIEFING_IMAGE_RETENTION_DAYS = 14;
+
+/** Drops the printable raster and PNG of briefings older than the retention window and keeps
+ * their text payload. Each image is about 0.5 MB per member and day and nothing else ever
+ * deletes it, so without this the database and every backup copy grow without bound. A pruned
+ * row reads exactly like one generated while Printing was off: the preview answers 409
+ * `printable_raster_missing` and a manual print is refused. The freed pages are reused by SQLite
+ * rather than returned to the file system. Returns how many rows lost their image. */
+export function pruneOldBriefingImages(
+  today: string,
+  keepDays: number = BRIEFING_IMAGE_RETENTION_DAYS
+): number {
+  assertStrictCalendarDate(today);
+  const cutoff = new Date(`${today}T00:00:00Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate() - (keepDays - 1));
+  const cutoffDate = cutoff.toISOString().slice(0, 10);
+  const result = getDb()
+    .prepare(
+      `UPDATE daily_briefing SET raster_bits = NULL, raster_height = NULL, png = NULL
+       WHERE date < ? AND (raster_bits IS NOT NULL OR png IS NOT NULL)`
+    )
+    .run(cutoffDate);
+  return result.changes;
+}
+
 /** How many history rows the admin list shows (reference parity). */
 export const BRIEFING_HISTORY_LIMIT = 30;
 

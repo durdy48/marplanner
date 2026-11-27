@@ -5560,6 +5560,12 @@
             "daily-briefing full generation issue #730/INV-06: an en household never leaks an ES-only structural label into ANY block's payload",
             "daily-briefing full generation deriveStatus: every block failed settles the briefing failed (no survivors)"
           ],
+          "tests/integration/daily-briefing-image-retention.test.ts": [
+            "daily-briefing image retention keeps the images of the last 14 days, today included, and drops older ones",
+            "daily-briefing image retention leaves a pruned briefing readable as one without a printable image",
+            "daily-briefing image retention counts only rows that still had an image, so a second pass changes nothing",
+            "daily-briefing image retention crosses month and year boundaries when computing the cutoff"
+          ],
           "tests/integration/daily-briefing-job.test.ts": [
             "daily-briefing job registration (research D8/D9) isMissed predicate truth table (Codex review F1: per-member, never COUNT(*)==0) DAILY-BRIEFING-AC-10: no daily_briefing row for an opted-in active member — missed",
             "daily-briefing job registration (research D8/D9) isMissed predicate truth table (Codex review F1: per-member, never COUNT(*)==0) every opted-in active member already has a row for the date — not missed",

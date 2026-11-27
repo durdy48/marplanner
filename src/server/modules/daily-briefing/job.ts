@@ -11,7 +11,12 @@
  * (`rearmDailyBriefingSchedule`) the settings write path (`./settings.ts`)
  * calls after a `generation_time` edit actually lands.
  */
-import { DailyBriefingValidationError, generateAllBriefings, generateBriefing } from "./index";
+import {
+  DailyBriefingValidationError,
+  generateAllBriefings,
+  generateBriefing,
+  pruneOldBriefingImages,
+} from "./index";
 import {
   getDb,
   isActiveMember,
@@ -196,7 +201,16 @@ function registerGenerationSchedule(): StopHandle {
   const mainJob = registerJob({
     id: DAILY_BRIEFING_JOB_ID,
     trigger: { kind: "wallClock", at, isMissed },
-    action: (arg?: unknown) => generateAllBriefings(extractDate(arg)),
+    action: async (arg?: unknown) => {
+      const briefings = await generateAllBriefings(extractDate(arg));
+      try {
+        pruneOldBriefingImages(todayInHouseholdTz(Date.now()));
+      } catch (err) {
+        // Housekeeping only: a failed prune must not mark the generation pass as failed.
+        console.error("daily-briefing.job.image-prune-failed", err);
+      }
+      return briefings;
+    },
   });
   const retry15Job = registerJob({
     id: DAILY_BRIEFING_RETRY_15_JOB_ID,

@@ -568,7 +568,7 @@ export const messages = {
     "dailyBriefing.admin.imageRendering": "Briefing still rendering — try again shortly.",
     "dailyBriefing.admin.imageRenderFailed": "Render failed for this briefing.",
     "dailyBriefing.admin.imageNoRaster":
-      "No printable image — Printing was off when this briefing was generated.",
+      "No printable image — Printing was off when this briefing was generated, or the image was removed after 14 days.",
     "dailyBriefing.admin.imageError": "Could not load the image.",
     // admin-briefing-polish
     "dailyBriefing.admin.pageDescription":
@@ -2289,7 +2289,7 @@ export const messages = {
       "El resumen aún se está generando: inténtalo de nuevo en un momento.",
     "dailyBriefing.admin.imageRenderFailed": "Falló el renderizado de este resumen.",
     "dailyBriefing.admin.imageNoRaster":
-      "Sin imagen imprimible: la impresión estaba desactivada cuando se generó este resumen.",
+      "Sin imagen imprimible: la impresión estaba desactivada cuando se generó este resumen, o la imagen se borró al cumplir 14 días.",
     "dailyBriefing.admin.imageError": "No se pudo cargar la imagen.",
     // admin-briefing-polish
     "dailyBriefing.admin.pageDescription":

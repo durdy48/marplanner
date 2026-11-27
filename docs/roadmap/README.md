@@ -16,6 +16,7 @@ records what was observed, what is known about the cause, and the options seen s
 | 8   | [Reusing chores across routines](#8-reusing-chores)                       | Feature | Copies done; shared catalogue open |
 | 9   | [The saint's day on the briefing](#9-saints-day)                          | Feature | Done                               |
 | 10  | [An English word a day for a Spanish household](#10-english-word)         | Feature | Done                               |
+| 11  | [Stored briefing images grow without bound](#11-briefing-image-growth)    | Bug     | Done                               |
 
 The observations come from one generated briefing (all blocks enabled, household language
 Spanish, 576-dot paper width, image 576 × 5272 px).
@@ -209,6 +210,7 @@ which has no glyph for it.
 **Options.** Strip or replace emoji in reminder text at render time; or render inline emoji
 from the Noto set the app already ships; or reject/warn in the reminder form.
 
+
 ## 4. A4 printing
 
 **Goal.** A household without a Bluetooth thermal printer should be able to print the
@@ -235,7 +237,7 @@ short slips smaller than needed, and two pushed long ones onto a second page.
 Limits:
 
 - It needs the stored image, which only exists when the briefing was generated with the Printing
-  plugin active.
+  plugin active, and only for its first 14 days (item 11).
 - It keeps the 1-bit thermal look and the slip's block order.
 - It is manual and bypasses the print queue: no `printedAt`, and "print when the morning chores
   are done" does not reach the A4 printer. A kiosk Chrome started with `--kiosk-printing` would
@@ -396,3 +398,16 @@ learning English at school (mostly A1-A2, some B1, British spelling), keyed by m
 seasonal words keep their date: the word, its Spanish word class and translation, an English
 example and its Spanish translation; no pronunciation. It includes 22 false friends
 ("embarrassed", "actually", "library"). Checked on a real render.
+
+## 11. Briefing image growth
+
+**Observed.** Two weeks into daily use (two members) the database had grown from 2.7 MB to
+18.9 MB, about 1.15 MB a day. `daily_briefing` was 92% of it: every row keeps its packed 1-bit
+raster (~470 KB) and its PNG (~95 KB) forever, and each scheduled backup is a full copy of the
+database (the newest 14 are always kept), so the backups grow with it.
+
+**Done.** After the main generation pass, the raster, its height and the PNG of briefings more
+than 14 days old are cleared; the payload and status stay (FR-042). Such a briefing reads like
+one generated with Printing off: no preview image, no A4 or thermal reprint. SQLite reuses the
+freed pages, so the file stops growing rather than shrinking; a one-off `VACUUM` reclaims the
+space already taken.

@@ -112,6 +112,23 @@ export function createMarplanner(options: MarplannerOptions): Marplanner {
     return cookie;
   }
 
+  // Requests that start together (a message reads settings, members and plugins at once) share
+  // one provisioning instead of each minting its own device key.
+  let inFlight: Promise<string> | null = null;
+  function provisionOnce(): Promise<string> {
+    inFlight ??= provision().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  }
+
+  /** A cookie to retry with after `rejected` got a 401: a newer stored one if another request
+   * already provisioned again, otherwise a fresh provisioning. */
+  function replacementFor(rejected: string): Promise<string> {
+    const stored = options.loadCookie();
+    return stored && stored !== rejected ? Promise.resolve(stored) : provisionOnce();
+  }
+
   async function request(method: string, path: string, body?: unknown): Promise<Response> {
     const send = (cookie: string) =>
       doFetch(`${options.baseUrl}${path}`, {
@@ -122,11 +139,10 @@ export function createMarplanner(options: MarplannerOptions): Marplanner {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-    let cookie = options.loadCookie() ?? (await provision());
+    const cookie = options.loadCookie() ?? (await provisionOnce());
     let response = await send(cookie);
     if (response.status === 401) {
-      cookie = await provision();
-      response = await send(cookie);
+      response = await send(await replacementFor(cookie));
     }
     return response;
   }

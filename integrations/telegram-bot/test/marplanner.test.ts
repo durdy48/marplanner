@@ -135,4 +135,49 @@ describe("Marplanner client", () => {
     await api.deleteNote("m1", "2026-11-28");
     assert.equal(seen.at(-1)?.url, "http://m/api/daily-messages?memberId=m1&date=2026-11-28");
   });
+
+  it("provisions once when several requests start together without a cookie", async () => {
+    let stored: string | null = null;
+    const { seen, doFetch } = scripted((request) =>
+      request.url.endsWith("/api/auth/provision") ? provisioned() : Response.json({ plugins: [] })
+    );
+    const api = createMarplanner({
+      baseUrl: "http://m",
+      bootstrapKey: "k",
+      loadCookie: () => stored,
+      saveCookie: (cookie) => (stored = cookie),
+      fetch: doFetch,
+    });
+    await Promise.all([
+      api.pluginActive("meals-recipes"),
+      api.pluginActive("daily-messages"),
+      api.pluginActive("meals-recipes"),
+      api.pluginActive("daily-messages"),
+    ]);
+    assert.equal(seen.filter((request) => request.url.endsWith("/api/auth/provision")).length, 1);
+  });
+
+  it("provisions once when several requests hit a revoked cookie together", async () => {
+    let stored: string | null = "mp_device_key=revoked";
+    const { seen, doFetch } = scripted((request) => {
+      if (request.url.endsWith("/api/auth/provision")) return provisioned();
+      return request.headers.Cookie === "mp_device_key=revoked"
+        ? new Response(null, { status: 401 })
+        : Response.json({ plugins: [] });
+    });
+    const api = createMarplanner({
+      baseUrl: "http://m",
+      bootstrapKey: "k",
+      loadCookie: () => stored,
+      saveCookie: (cookie) => (stored = cookie),
+      fetch: doFetch,
+    });
+    const results = await Promise.all([
+      api.pluginActive("meals-recipes"),
+      api.pluginActive("daily-messages"),
+      api.pluginActive("meals-recipes"),
+    ]);
+    assert.deepEqual(results, [false, false, false]);
+    assert.equal(seen.filter((request) => request.url.endsWith("/api/auth/provision")).length, 1);
+  });
 });

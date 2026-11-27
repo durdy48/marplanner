@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { FetchInit } from "../src/llm.ts";
-import { ApiError, cookieHeader, createMarplanner, DEVICE_LABEL } from "../src/marplanner.ts";
+import {
+  ApiError,
+  cookieHeader,
+  createMarplanner,
+  credentialRejected,
+  DEVICE_LABEL,
+} from "../src/marplanner.ts";
 
 interface Seen {
   url: string;
@@ -178,6 +184,38 @@ describe("Marplanner client", () => {
       api.pluginActive("meals-recipes"),
     ]);
     assert.deepEqual(results, [false, false, false]);
+    assert.equal(seen.filter((request) => request.url.endsWith("/api/auth/provision")).length, 1);
+  });
+
+  it("treats a revoked or expired key like an unknown one, but not a scope denial", async () => {
+    const forbidden = (code: string) =>
+      Response.json({ error: "forbidden", message: "x", code }, { status: 403 });
+    assert.equal(await credentialRejected(new Response(null, { status: 401 })), true);
+    assert.equal(await credentialRejected(forbidden("credential_invalid")), true);
+    assert.equal(await credentialRejected(forbidden("scope_denied")), false);
+    assert.equal(await credentialRejected(new Response("not json", { status: 403 })), false);
+    assert.equal(await credentialRejected(new Response(null, { status: 404 })), false);
+  });
+
+  it("provisions again after its key was revoked (403 credential_invalid)", async () => {
+    let stored: string | null = "mp_device_key=revoked";
+    const { seen, doFetch } = scripted((request) => {
+      if (request.url.endsWith("/api/auth/provision")) return provisioned();
+      return request.headers.Cookie === "mp_device_key=revoked"
+        ? Response.json(
+            { error: "forbidden", message: "API key has been revoked", code: "credential_invalid" },
+            { status: 403 }
+          )
+        : Response.json({ locale: { timezone: "Europe/Madrid", language: "es" } });
+    });
+    const api = createMarplanner({
+      baseUrl: "http://m",
+      bootstrapKey: "k",
+      loadCookie: () => stored,
+      saveCookie: (cookie) => (stored = cookie),
+      fetch: doFetch,
+    });
+    assert.deepEqual(await api.household(), { timezone: "Europe/Madrid", language: "es" });
     assert.equal(seen.filter((request) => request.url.endsWith("/api/auth/provision")).length, 1);
   });
 });

@@ -87,6 +87,20 @@ export function cookieHeader(setCookies: readonly string[]): string | null {
   return pairs.length ? pairs.join("; ") : null;
 }
 
+/** Whether the device key itself was refused: 401 for an unknown key, 403 `credential_invalid`
+ * for a revoked or expired one. A 403 `scope_denied` is a permission answer, not a reason to
+ * provision again. */
+export async function credentialRejected(response: Response): Promise<boolean> {
+  if (response.status === 401) return true;
+  if (response.status !== 403) return false;
+  try {
+    const body = (await response.clone().json()) as { code?: unknown };
+    return body.code === "credential_invalid";
+  } catch {
+    return false;
+  }
+}
+
 export function createMarplanner(options: MarplannerOptions): Marplanner {
   const doFetch = options.fetch ?? fetch;
   // One failed provisioning stops further attempts until a restart: the server answers
@@ -141,7 +155,7 @@ export function createMarplanner(options: MarplannerOptions): Marplanner {
       });
     const cookie = options.loadCookie() ?? (await provisionOnce());
     let response = await send(cookie);
-    if (response.status === 401) {
+    if (await credentialRejected(response)) {
       response = await send(await replacementFor(cookie));
     }
     return response;

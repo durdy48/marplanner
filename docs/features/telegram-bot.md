@@ -66,7 +66,7 @@ the change.
 - **FR-002**: The bot MUST reach Marplanner only through its HTTP API, with its own device key
   obtained from `POST /api/auth/provision` with the bootstrap key and the label
   `Telegram bot`. It MUST store the device cookie in its own volume, provision again once when a
-  request returns 401, and stop trying after that failure (no retry loop against the backoff).
+  request returns 401 (unknown key) or 403 `credential_invalid` (revoked or expired key), and stop trying after that failure (no retry loop against the backoff).
 - **FR-003**: Changes MUST use the same calls as the quick-changes page: a meal is
   `POST /api/meal-entries` with `kind: "oneoff"`, plus `PUT /api/meal-entries/:id/skips/:date`
   for each planned meal it replaces; an appointment is `POST /api/calendar/events`, then
